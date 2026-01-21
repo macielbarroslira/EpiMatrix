@@ -1,0 +1,3223 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EpidemioAnalytics Pro</title>
+  <script src="https://cdn.tailwindcss.com" defer></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" defer></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js" defer></script>
+  </head>
+  <body class="bg-slate-50">
+    <div id="root"></div>
+    <script type="text/babel" data-presets="env,react">
+window.addEventListener("load", () => {
+const { useEffect, useMemo, useRef, useState } = React;
+
+const makeIcon = (glyph) => {
+  const Icon = ({ size = 16, className = "" }) => (
+    <span
+      className={`inline-flex items-center justify-center ${className}`}
+      style={{ width: size, height: size, fontSize: size * 0.9, lineHeight: 1 }}
+      aria-hidden="true"
+    >
+      {glyph}
+    </span>
+  );
+  return Icon;
+};
+
+const Activity = makeIcon("⚡");
+const AlignJustify = makeIcon("≡");
+const ArrowDownAZ = makeIcon("⬇️");
+const ArrowDownWideNarrow = makeIcon("↧");
+const ArrowRightLeft = makeIcon("↔️");
+const ArrowUpAZ = makeIcon("⬆️");
+const ArrowUpNarrowWide = makeIcon("↥");
+const Calendar = makeIcon("📅");
+const CheckSquare = makeIcon("✅");
+const ChevronDown = makeIcon("▾");
+const Columns = makeIcon("▥");
+const Download = makeIcon("⬇");
+const Edit3 = makeIcon("✏️");
+const Eye = makeIcon("👁️");
+const EyeOff = makeIcon("🚫");
+const FileSpreadsheet = makeIcon("📊");
+const FileText = makeIcon("📄");
+const Filter = makeIcon("🔎");
+const FolderOpen = makeIcon("📂");
+const Info = makeIcon("ℹ️");
+const Layers = makeIcon("🧱");
+const LayoutDashboard = makeIcon("📌");
+const Lock = makeIcon("🔒");
+const Move = makeIcon("↕️");
+const Plus = makeIcon("＋");
+const RefreshCcw = makeIcon("↻");
+const Save = makeIcon("💾");
+const Search = makeIcon("🔍");
+const Table = makeIcon("📋");
+const Trash2 = makeIcon("🗑️");
+const TrendingUp = makeIcon("📈");
+const X = makeIcon("✖️");
+
+// ==============================
+// CONSTANTES & UTILITÁRIOS
+// ==============================
+const COLORS = [
+  "#0ea5e9",
+  "#22c55e",
+  "#eab308",
+  "#f97316",
+  "#ef4444",
+  "#8b5cf6",
+  "#ec4899",
+  "#64748b",
+];
+const MISSING_LABEL = "NÃO INFORMADO";
+
+const PRESET_I_GERES_CITIES = [
+  "Abreu e Lima",
+  "Araçoiaba",
+  "Cabo de Santo Agostinho",
+  "Camaragibe",
+  "Chã de Alegria",
+  "Chã Grande",
+  "Fernando de Noronha",
+  "Glória do Goitá",
+  "Igarassu",
+  "Ilha de Itamaracá",
+  "Ipojuca",
+  "Itapissuma",
+  "Jaboatão dos Guararapes",
+  "Moreno",
+  "Olinda",
+  "Paulista",
+  "Pombos",
+  "Recife",
+  "São Lourenço da Mata",
+  "Vitória de Santo Antão",
+];
+
+const DEFAULT_SYSTEM_PRESET = {
+  id: "sys_igeres",
+  name: "MUN_OCOR = I GERES",
+  filters: [{ column: "MUN_OCOR", values: PRESET_I_GERES_CITIES }],
+  date: "Sistema",
+  isSystem: true,
+};
+
+const safeJSONParse = (s, fallback) => {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return fallback;
+  }
+};
+
+const normalizeVal = (val) => {
+  if (val === null || val === undefined) return MISSING_LABEL;
+  const s = String(val).trim();
+  return s === "" ? MISSING_LABEL : s;
+};
+
+const normKey = (val) => {
+  const s = normalizeVal(val);
+  try {
+    return s
+      .normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLowerCase()
+      .trim();
+  } catch {
+    return String(s).toLowerCase().trim();
+  }
+};
+
+const sortPT = (a, b) =>
+  String(a).localeCompare(String(b), "pt-BR", { sensitivity: "base" });
+
+const formatPct = (value) => {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "0,00";
+  return num.toFixed(2).replace(".", ",");
+};
+
+// --- PARSER CSV (simples/robusto para CSV comuns) ---
+const parseCSV = (text) => {
+  const cleanText = text.replace(/^\uFEFF/, "");
+  const lines = cleanText.split(/\r\n|\n|\r/).filter((l) => l.trim() !== "");
+  if (lines.length < 2) return [];
+
+  const firstLine = lines[0];
+  const delimiter = firstLine.includes(";") ? ";" : ",";
+  const headers = firstLine
+    .split(delimiter)
+    .map((h) => h.trim().replace(/^"|"$/g, ""));
+
+  return lines.slice(1).map((line, idx) => {
+    const rowData = {};
+    let currentVal = "";
+    let inQuotes = false;
+    let colIndex = 0;
+
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i];
+      if (inQuotes) {
+        if (char === '"') {
+          if (i + 1 < line.length && line[i + 1] === '"') {
+            currentVal += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          currentVal += char;
+        }
+      } else {
+        if (char === '"') {
+          inQuotes = true;
+        } else if (char === delimiter) {
+          const header = headers[colIndex];
+          if (header) rowData[header] = normalizeVal(currentVal);
+          currentVal = "";
+          colIndex++;
+        } else {
+          currentVal += char;
+        }
+      }
+    }
+    const header = headers[colIndex];
+    if (header) rowData[header] = normalizeVal(currentVal);
+    rowData._id = idx;
+    return rowData;
+  });
+};
+
+const parseBRDate = (str) => {
+  if (!str || str === MISSING_LABEL) return null;
+  const raw = String(str).trim();
+  const match = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return null;
+  const dd = Number(match[1]);
+  const mm = Number(match[2]);
+  const yy = Number(match[3]);
+  if (!Number.isFinite(dd) || !Number.isFinite(mm) || !Number.isFinite(yy)) return null;
+  if (mm < 1 || mm > 12) return null;
+  const maxDay = new Date(yy, mm, 0).getDate();
+  if (dd < 1 || dd > maxDay) return null;
+  const dt = new Date(yy, mm - 1, dd);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt;
+};
+
+// ==============================
+// FUNÇÕES PURAS (MATRIZ)
+// ==============================
+
+/**
+ * Converte registros (processedData) em pares {r, c} para snapshot compacto (editável depois).
+ */
+const makePairsFromData = (processedData, rowCol, colCol) => {
+  return processedData.map((row) => ({
+    r: normalizeVal(row[rowCol]),
+    c: normalizeVal(row[colCol]),
+  }));
+};
+
+/**
+ * Aplica grupos do tipo "remapeamento" (membros viram o nome do grupo).
+ * Se um valor estiver em mais de um grupo, retorna TODOS os grupos.
+ */
+const mapByGroups = (key, groups) => {
+  const matches = (groups || [])
+    .filter((g) => g?.values?.includes(key))
+    .map((g) => g.name);
+  if (matches.length > 0) return Array.from(new Set(matches));
+  return [key];
+};
+
+/**
+ * Calcula matriz a partir de pares (snapshot), mantendo:
+ * - grupos (rowGroups/colGroups)
+ * - ocultações (hiddenRows/hiddenCols)
+ * - ordenação (matrixSort)
+ */
+const calculateMatrixFromPairs = ({
+  pairs,
+  rowGroups,
+  colGroups,
+  hiddenRows,
+  hiddenCols,
+  matrixSort,
+}) => {
+  const hiddenRowSet = new Set(hiddenRows || []);
+  const hiddenColSet = new Set(hiddenCols || []);
+
+  // 1) Contagem total (após agrupamentos)
+  const matrix = {}; // matrix[rowKey][colKey] = count
+  const allRowsSet = new Set();
+  const allColsSet = new Set();
+
+  // Para estatísticas de ocultação
+  const hiddenStats = { rows: {}, cols: {} };
+
+  // Contador de registros "visíveis" (denominador do % total)
+  let uniqueVisible = 0;
+
+  // Para colTotals (visíveis) - conta 1x por registro em cada coluna
+  const colTotals = {};
+
+  // Primeiro: contar tudo (já com grupos aplicados)
+  for (const p of pairs || []) {
+    const rawR = normalizeVal(p.r);
+    const rawC = normalizeVal(p.c);
+
+    const rKeys = mapByGroups(rawR, rowGroups);
+    const cKeys = mapByGroups(rawC, colGroups);
+
+    for (const rKey of rKeys) {
+      allRowsSet.add(rKey);
+      if (!matrix[rKey]) matrix[rKey] = {};
+      for (const cKey of cKeys) {
+        allColsSet.add(cKey);
+        matrix[rKey][cKey] = (matrix[rKey][cKey] || 0) + 1;
+      }
+    }
+  }
+
+  const allRows = Array.from(allRowsSet).sort(sortPT);
+  const allCols = Array.from(allColsSet).sort(sortPT);
+
+  // 2) Definir visíveis
+  const visibleRows = allRows.filter((r) => !hiddenRowSet.has(r));
+  const visibleCols = allCols.filter((c) => !hiddenColSet.has(c));
+
+  // 3) Denominador: contar registros em células visíveis
+  for (const p of pairs || []) {
+    const rKeys = mapByGroups(normalizeVal(p.r), rowGroups);
+    const cKeys = mapByGroups(normalizeVal(p.c), colGroups);
+
+    let hasVisible = false;
+    let anyRowVisible = false;
+
+    for (const rKey of rKeys) {
+      if (!hiddenRowSet.has(rKey)) {
+        anyRowVisible = true;
+        break;
+      }
+    }
+
+    for (const rKey of rKeys) {
+      const rowVisible = !hiddenRowSet.has(rKey);
+      for (const cKey of cKeys) {
+        const colVisible = !hiddenColSet.has(cKey);
+
+        if (rowVisible && colVisible) hasVisible = true;
+
+        // hidden stats: col ocultada com linha visível
+        if (rowVisible && !colVisible) {
+          hiddenStats.cols[cKey] = (hiddenStats.cols[cKey] || 0) + 1;
+        }
+        // hidden stats: linha ocultada com coluna visível
+        if (!rowVisible && colVisible) {
+          hiddenStats.rows[rKey] = (hiddenStats.rows[rKey] || 0) + 1;
+        }
+      }
+    }
+
+    if (hasVisible) uniqueVisible++;
+
+    if (anyRowVisible) {
+      const visibleColsForRecord = new Set(
+        cKeys.filter((cKey) => !hiddenColSet.has(cKey))
+      );
+      visibleColsForRecord.forEach((cKey) => {
+        colTotals[cKey] = (colTotals[cKey] || 0) + 1;
+      });
+    }
+  }
+
+  // 4) Construir finalMatrixRows (apenas visíveis)
+  const finalRows = {};
+  for (const r of visibleRows) {
+    const rowObj = matrix[r] || {};
+    let rowTotal = 0;
+
+    const out = {};
+    for (const c of visibleCols) {
+      const v = rowObj[c] || 0;
+      out[c] = v;
+      rowTotal += v;
+    }
+    out.rowTotal = rowTotal;
+    finalRows[r] = out;
+  }
+
+  const grandTotalVisibleCells = Object.values(colTotals).reduce(
+    (a, b) => a + b,
+    0
+  );
+
+  // 5) Ordenação
+  const sorter = (a, b, type, lookUp) => {
+    if (type === "az") return String(a).localeCompare(String(b), "pt-BR");
+    if (type === "za") return String(b).localeCompare(String(a), "pt-BR");
+    if (type === "asc") return (lookUp[a] || 0) - (lookUp[b] || 0);
+    if (type === "desc") return (lookUp[b] || 0) - (lookUp[a] || 0);
+    return 0;
+  };
+
+  const rowTotalsMap = {};
+  for (const r of visibleRows) rowTotalsMap[r] = finalRows[r]?.rowTotal || 0;
+
+  const rowSort = matrixSort?.row || "desc";
+  const colSort = matrixSort?.col || "desc";
+
+  const sortedRows = [...visibleRows].sort((a, b) =>
+    sorter(a, b, rowSort, rowTotalsMap)
+  );
+  const sortedCols = [...visibleCols].sort((a, b) =>
+    sorter(a, b, colSort, colTotals)
+  );
+
+  return {
+    rows: sortedRows,
+    cols: sortedCols,
+    allRows,
+    allCols,
+    data: finalRows,
+    colTotals,
+    grandTotalVisibleCells,
+    uniqueRecordsVisibleCount: uniqueVisible,
+    hiddenStats,
+  };
+};
+
+// ==============================
+// COMPONENTES UI REUTILIZÁVEIS
+// ==============================
+
+const SoftCard = ({ children, className = "" }) => (
+  <div
+    className={`bg-white/90 backdrop-blur rounded-2xl border border-slate-200 shadow-sm ${className}`}
+  >
+    {children}
+  </div>
+);
+
+const SoftButton = ({
+  children,
+  onClick,
+  className = "",
+  variant = "default",
+  disabled = false,
+  title,
+  type = "button",
+}) => {
+  const base =
+    "inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors border shadow-sm";
+  const variants = {
+    default:
+      "bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300",
+    primary:
+      "bg-emerald-500/90 text-white border-emerald-500/40 hover:bg-emerald-500",
+    subtle:
+      "bg-slate-100/70 text-slate-700 border-slate-200 hover:bg-slate-100",
+    danger:
+      "bg-white text-red-600 border-slate-200 hover:bg-red-50 hover:border-red-200",
+    dark:
+      "bg-slate-900 text-white border-slate-800 hover:bg-slate-800",
+  };
+  return (
+    <button
+      type={type}
+      title={title}
+      onClick={onClick}
+      disabled={disabled}
+      className={`${base} ${variants[variant] || variants.default} ${
+        disabled ? "opacity-50 cursor-not-allowed" : ""
+      } ${className}`}
+    >
+      {children}
+    </button>
+  );
+};
+
+const Pill = ({ children, className = "" }) => (
+  <span
+    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 ${className}`}
+  >
+    {children}
+  </span>
+);
+
+const SimpleBarChart = ({ data }) => {
+  if (!data || data.length === 0) {
+    return <div className="text-xs text-slate-400">Sem dados.</div>;
+  }
+  const max = Math.max(...data.map((d) => d.value), 1);
+  return (
+    <div className="space-y-2">
+      {data.map((d) => (
+        <div key={d.name} className="flex items-center gap-2">
+          <div className="w-28 text-[10px] text-slate-600 truncate" title={d.name}>
+            {d.name}
+          </div>
+          <div className="flex-1 bg-slate-100 rounded-full h-2">
+            <div
+              className="h-2 rounded-full bg-emerald-500"
+              style={{ width: `${(d.value / max) * 100}%` }}
+            />
+          </div>
+          <div className="w-10 text-[10px] text-right text-slate-500">
+            {d.value}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const SimpleLineChart = ({ data }) => {
+  if (!data || data.length === 0) {
+    return <div className="text-xs text-slate-400">Sem dados.</div>;
+  }
+  const max = Math.max(...data.map((d) => d.value), 1);
+  const points = data
+    .map((d, i) => {
+      const x = data.length === 1 ? 50 : (i / (data.length - 1)) * 100;
+      const y = 40 - (d.value / max) * 36;
+      return `${x},${y}`;
+    })
+    .join(" ");
+
+  return (
+    <div className="space-y-2">
+      <svg viewBox="0 0 100 40" className="w-full h-24">
+        <polyline
+          fill="none"
+          stroke="#10b981"
+          strokeWidth="2"
+          points={points}
+        />
+      </svg>
+      <div className="flex justify-between text-[10px] text-slate-500">
+        <span>{data[0]?.name}</span>
+        <span>{data[data.length - 1]?.name}</span>
+      </div>
+    </div>
+  );
+};
+
+const ModalShell = ({ open, onClose, children, title, icon: Icon }) => {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[9999] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-3xl bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+          <div className="flex items-center gap-2">
+            {Icon ? (
+              <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 shadow-sm flex items-center justify-center">
+                <Icon size={18} className="text-slate-700" />
+              </div>
+            ) : null}
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+              <p className="text-[11px] text-slate-500">
+                Ajuste os parâmetros e confirme.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="p-2 rounded-xl hover:bg-white border border-transparent hover:border-slate-200 transition-colors"
+            onClick={onClose}
+          >
+            <X size={18} className="text-slate-500" />
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+};
+
+const SearchableSelect = ({
+  label,
+  value,
+  options,
+  onChange,
+  placeholder = "Selecione...",
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const wrapperRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target))
+        setIsOpen(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () =>
+      document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const filteredOptions = (options || []).filter((opt) =>
+    String(opt).toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  return (
+    <div className="relative min-w-[200px] flex-1" ref={wrapperRef}>
+      {label ? (
+        <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+          {label}
+        </label>
+      ) : null}
+      <div
+        className={`px-3 py-2 border rounded-xl text-sm bg-white cursor-pointer flex justify-between items-center transition-all ${
+          isOpen
+            ? "border-emerald-300 ring-2 ring-emerald-100"
+            : "border-slate-200 hover:border-slate-300"
+        }`}
+        onClick={() => {
+          setIsOpen(!isOpen);
+          if (!isOpen) setSearchTerm("");
+        }}
+      >
+        <span className={`truncate ${!value ? "text-slate-400" : "text-slate-700"}`}>
+          {value || placeholder}
+        </span>
+        <ChevronDown
+          size={14}
+          className={`text-slate-400 transition-transform ${isOpen ? "rotate-180" : ""}`}
+        />
+      </div>
+      {isOpen && (
+        <div className="absolute top-full left-0 w-full bg-white border border-slate-200 rounded-2xl shadow-xl z-[200] mt-1 flex flex-col max-h-[280px] overflow-hidden">
+          <div className="p-2 border-b border-slate-100 bg-slate-50">
+            <div className="relative">
+              <Search size={12} className="absolute left-2.5 top-2.5 text-slate-400" />
+              <input
+                autoFocus
+                type="text"
+                placeholder="Buscar..."
+                className="w-full pl-8 pr-2 py-1.5 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-emerald-300"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+              />
+            </div>
+          </div>
+          <div className="overflow-y-auto flex-1 p-1">
+            {filteredOptions.length > 0 ? (
+              filteredOptions.map((opt) => (
+                <div
+                  key={opt}
+                  className={`px-3 py-2 text-xs rounded-xl cursor-pointer transition-colors ${
+                    opt === value
+                      ? "bg-emerald-50 text-emerald-700 font-bold"
+                      : "text-slate-600 hover:bg-slate-50"
+                  }`}
+                  onClick={() => {
+                    onChange(opt);
+                    setIsOpen(false);
+                  }}
+                >
+                  {opt}
+                </div>
+              ))
+            ) : (
+              <div className="p-4 text-xs text-slate-400 text-center italic">
+                Nada encontrado.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const SortButton = ({ currentSort, onChange, label }) => {
+  return (
+    <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+      <span className="px-2 py-1 text-xs bg-slate-50 text-slate-500 border-r">
+        {label}
+      </span>
+      <button
+        type="button"
+        onClick={() => onChange(currentSort === "az" ? "za" : "az")}
+        className={`p-2 hover:bg-slate-50 ${
+          ["az", "za"].includes(currentSort)
+            ? "bg-emerald-50 text-emerald-700"
+            : "text-slate-400"
+        }`}
+        title="Alfabética"
+      >
+        {currentSort === "za" ? <ArrowUpAZ size={14} /> : <ArrowDownAZ size={14} />}
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange(currentSort === "desc" ? "asc" : "desc")}
+        className={`p-2 hover:bg-slate-50 ${
+          ["desc", "asc"].includes(currentSort)
+            ? "bg-emerald-50 text-emerald-700"
+            : "text-slate-400"
+        }`}
+        title="Por Valor"
+      >
+        {currentSort === "asc" ? (
+          <ArrowUpNarrowWide size={14} />
+        ) : (
+          <ArrowDownWideNarrow size={14} />
+        )}
+      </button>
+    </div>
+  );
+};
+
+// ==============================
+// DADOS AMOSTRA
+// ==============================
+const SAMPLE_DATA = [
+  {
+    DT_NOTIFIC: "01/01/2024",
+    MUN_OCOR: "RECIFE",
+    SEXO: "M",
+    FX_ETARIA: "20-29",
+    TIP_VIT: "CONDUTOR",
+    MEIO_ACID: "MOTOCICLETA",
+    EVOLUCAO: "CURA",
+  },
+  {
+    DT_NOTIFIC: "02/01/2024",
+    MUN_OCOR: "OLINDA",
+    SEXO: "F",
+    FX_ETARIA: "30-39",
+    TIP_VIT: "PEDESTRE",
+    MEIO_ACID: "AUTOMOVEL",
+    EVOLUCAO: "OBITO",
+  },
+  {
+    DT_NOTIFIC: "05/01/2024",
+    MUN_OCOR: "RECIFE",
+    SEXO: "M",
+    FX_ETARIA: "20-29",
+    TIP_VIT: "CONDUTOR",
+    MEIO_ACID: "MOTOCICLETA",
+    EVOLUCAO: "INTERNADO",
+  },
+  {
+    DT_NOTIFIC: "10/02/2024",
+    MUN_OCOR: "JABOATAO",
+    SEXO: "M",
+    FX_ETARIA: "40-49",
+    TIP_VIT: "PASSAGEIRO",
+    MEIO_ACID: "ONIBUS",
+    EVOLUCAO: "CURA",
+  },
+  {
+    DT_NOTIFIC: "12/02/2024",
+    MUN_OCOR: "RECIFE",
+    SEXO: "M",
+    FX_ETARIA: "50-59",
+    TIP_VIT: "CONDUTOR",
+    MEIO_ACID: "MOTOCICLETA",
+    EVOLUCAO: "CURA",
+  },
+  {
+    DT_NOTIFIC: "15/02/2024",
+    MUN_OCOR: "OLINDA",
+    SEXO: "M",
+    FX_ETARIA: "20-29",
+    TIP_VIT: "CONDUTOR",
+    MEIO_ACID: "MOTOCICLETA",
+    EVOLUCAO: "OBITO POR OUTRA CAUSA",
+  },
+];
+
+// ==============================
+// COMPONENTE PRINCIPAL
+// ==============================
+function AdvancedEpidemioDashboard() {
+  // Dados
+  const [rawData, setRawData] = useState(SAMPLE_DATA);
+  const [fileName, setFileName] = useState("Exemplo de Dados");
+  const [columns, setColumns] = useState([]);
+  const [activeTab, setActiveTab] = useState("dashboard");
+
+  // Excel loader
+  const [isExcelReady, setIsExcelReady] = useState(false);
+
+  // Filtros
+  const [activeFilters, setActiveFilters] = useState([]);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [newFilterColumn, setNewFilterColumn] = useState("");
+  const [columnSearchTerm, setColumnSearchTerm] = useState("");
+  const [tempSelectedValues, setTempSelectedValues] = useState(new Set());
+  const [filterSearchTerm, setFilterSearchTerm] = useState("");
+  const [editingFilterIndex, setEditingFilterIndex] = useState(null);
+  const [filterDateStart, setFilterDateStart] = useState("");
+  const [filterDateEnd, setFilterDateEnd] = useState("");
+  const [excludeInvalidDates, setExcludeInvalidDates] = useState(false);
+
+  // Presets
+  const [savedPresets, setSavedPresets] = useState([]);
+  const [isPresetModalOpen, setIsPresetModalOpen] = useState(false);
+  const [isSavePresetModalOpen, setIsSavePresetModalOpen] = useState(false);
+  const [presetName, setPresetName] = useState("");
+
+  // Matrix Config
+  const [chartConfig, setChartConfig] = useState({
+    xAxis: "MUN_OCOR",
+    timeGranularity: "month",
+    matrixRow: "TIP_VIT",
+    matrixCol: "EVOLUCAO",
+  });
+
+  // Matrix State (APP)
+  const [hiddenMatrixCols, setHiddenMatrixCols] = useState(new Set());
+  const [hiddenMatrixRows, setHiddenMatrixRows] = useState(new Set());
+  const [matrixSort, setMatrixSort] = useState({ row: "desc", col: "desc" });
+  const [percentBase, setPercentBase] = useState("row"); // row | col | total
+
+  // Grouping (APP)
+  const [rowGroups, setRowGroups] = useState([]);
+  const [colGroups, setColGroups] = useState([]);
+  const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
+  const [groupTarget, setGroupTarget] = useState("row"); // row | col
+  const [groupName, setGroupName] = useState("");
+  const [tempGroupValues, setTempGroupValues] = useState(new Set());
+  const [editingGroupIndex, setEditingGroupIndex] = useState(null);
+  const [groupSearchTerm, setGroupSearchTerm] = useState("");
+
+  // Report builder
+  const [reportSettings, setReportSettings] = useState({
+    title: "RELATÓRIO EPIDEMIOLÓGICO",
+    institution: "Instituição / Secretaria",
+    sector: "Setor / Coordenação",
+    period: "Período: ____/____ a ____/____",
+    locationDate: "Recife, ____ de __________ de 2026",
+    author: "Responsável: _______________________",
+  });
+
+  const [reportItems, setReportItems] = useState([]);
+
+  // Modal “Inserir no relatório / Editar item”
+  const [isReportItemModalOpen, setIsReportItemModalOpen] = useState(false);
+  const [reportModalMode, setReportModalMode] = useState("add"); // add | edit
+  const [reportEditingId, setReportEditingId] = useState(null);
+
+  const [pendingReportMeta, setPendingReportMeta] = useState({
+    title: "Cruzamento entre variáveis",
+    subtitle: "",
+    source: "Fonte: (preencher).",
+    notes: "Notas: (preencher).",
+  });
+
+  // Config do item no modal (snapshot editável)
+  const [pendingItemConfig, setPendingItemConfig] = useState({
+    matrixRowLabel: "",
+    matrixColLabel: "",
+    percentBase: "row",
+    matrixSort: { row: "desc", col: "desc" },
+    hiddenRows: [],
+    hiddenCols: [],
+    rowGroups: [],
+    colGroups: [],
+  });
+
+  // Aux para editor de ocultação no modal
+  const [reportHideSearch, setReportHideSearch] = useState("");
+  const [reportHideTarget, setReportHideTarget] = useState("rows"); // rows|cols
+
+  // ==============================
+  // INIT / STORAGE
+  // ==============================
+  useEffect(() => {
+    // presets
+    const cachedPresets = localStorage.getItem("epidemio_presets_v71");
+    if (cachedPresets) setSavedPresets(safeJSONParse(cachedPresets, []));
+
+    // report settings
+    const cachedReportSettings = localStorage.getItem("epidemio_report_settings_v71");
+    if (cachedReportSettings)
+      setReportSettings((p) => ({ ...p, ...safeJSONParse(cachedReportSettings, {}) }));
+
+    // report items
+    const cachedReportItems = localStorage.getItem("epidemio_report_items_v71");
+    if (cachedReportItems) setReportItems(safeJSONParse(cachedReportItems, []));
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("epidemio_presets_v71", JSON.stringify(savedPresets));
+  }, [savedPresets]);
+
+  useEffect(() => {
+    localStorage.setItem("epidemio_report_settings_v71", JSON.stringify(reportSettings));
+  }, [reportSettings]);
+
+  useEffect(() => {
+    localStorage.setItem("epidemio_report_items_v71", JSON.stringify(reportItems));
+  }, [reportItems]);
+
+  // Excel lib
+  useEffect(() => {
+    const script = document.createElement("script");
+    script.src =
+      "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    script.async = true;
+    script.onload = () => setIsExcelReady(true);
+    document.body.appendChild(script);
+    return () => {
+      document.body.removeChild(script);
+    };
+  }, []);
+
+  // columns
+  useEffect(() => {
+    if (rawData.length > 0) {
+      const cols = Object.keys(rawData[0]).filter((k) => k !== "_id");
+      setColumns(cols);
+
+      setChartConfig((prev) => ({
+        ...prev,
+        xAxis: cols.includes(prev.xAxis) ? prev.xAxis : cols[0] || prev.xAxis,
+        matrixRow: cols.includes(prev.matrixRow) ? prev.matrixRow : cols[1] || cols[0] || prev.matrixRow,
+        matrixCol: cols.includes(prev.matrixCol) ? prev.matrixCol : cols[2] || cols[1] || cols[0] || prev.matrixCol,
+      }));
+
+      setNewFilterColumn(cols[0] || "");
+      setHiddenMatrixCols(new Set());
+      setHiddenMatrixRows(new Set());
+      setRowGroups([]);
+      setColGroups([]);
+    }
+  }, [rawData]);
+
+  // ==============================
+  // UPLOAD
+  // ==============================
+  const handleFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setFileName(file.name);
+    const isExcel = file.name.endsWith(".xls") || file.name.endsWith(".xlsx");
+
+    if (isExcel) {
+      if (!isExcelReady || !window.XLSX) {
+        alert("Biblioteca Excel ainda carregando. Tente novamente em instantes.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const workbook = window.XLSX.read(data, { type: "array" });
+          const sheet = workbook.Sheets[workbook.SheetNames[0]];
+          const jsonData = window.XLSX.utils.sheet_to_json(sheet, { defval: "" });
+          const normalized = jsonData.map((row, idx) => {
+            const out = { _id: idx };
+            Object.keys(row).forEach((k) => (out[k] = normalizeVal(row[k])));
+            return out;
+          });
+          setRawData(normalized);
+          setActiveFilters([]);
+        } catch (err) {
+          console.error(err);
+          alert("Falha ao ler Excel. Verifique o arquivo.");
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    } else {
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          setRawData(parseCSV(evt.target.result));
+          setActiveFilters([]);
+        } catch (err) {
+          console.error(err);
+          alert("Falha ao ler CSV. Verifique o arquivo.");
+        }
+      };
+      reader.readAsText(file);
+    }
+  };
+
+  // ==============================
+  // PRESETS
+  // ==============================
+  const allPresets = useMemo(() => [DEFAULT_SYSTEM_PRESET, ...savedPresets], [savedPresets]);
+
+  const saveCurrentPreset = () => {
+    if (!presetName.trim()) return;
+    const newPreset = {
+      id: Date.now(),
+      name: presetName.trim(),
+      filters: activeFilters,
+      date: new Date().toLocaleDateString("pt-BR"),
+    };
+    setSavedPresets((p) => [...p, newPreset]);
+    setPresetName("");
+    setIsSavePresetModalOpen(false);
+  };
+
+  const loadPreset = (preset) => {
+    setActiveFilters(preset.filters || []);
+    setIsPresetModalOpen(false);
+  };
+
+  const deletePreset = (id) => {
+    setSavedPresets((p) => p.filter((x) => x.id !== id));
+  };
+
+  // ==============================
+  // FILTRAGEM (case-insensitive e tolerante)
+  // ==============================
+  const processedData = useMemo(() => {
+    if (activeFilters.length === 0) return rawData;
+
+    const compiled = activeFilters.map((f) => {
+      if (f.type === "date-range") {
+        return {
+          type: "date-range",
+          column: f.column,
+          start: f.startDate ? parseBRDate(f.startDate) : null,
+          end: f.endDate ? parseBRDate(f.endDate) : null,
+          excludeInvalid: !!f.excludeInvalid,
+        };
+      }
+      return {
+        type: "values",
+        column: f.column,
+        normValues: new Set((f.values || []).map((v) => normKey(v))),
+      };
+    });
+
+    return rawData.filter((row) => {
+      return compiled.every((f) => {
+        if (f.type === "date-range") {
+          const dt = parseBRDate(row[f.column]);
+          if (!dt) {
+            if (f.excludeInvalid) return false;
+            if (!f.start && !f.end) return true;
+            return false;
+          }
+          if (f.start && dt < f.start) return false;
+          if (f.end && dt > f.end) return false;
+          return true;
+        }
+        if (!f.normValues || f.normValues.size === 0) return true;
+        const rv = normKey(row[f.column]);
+        return f.normValues.has(rv);
+      });
+    });
+  }, [rawData, activeFilters]);
+
+  const getUniqueValues = (col) => {
+    const values = new Set(rawData.map((d) => normalizeVal(d[col])).filter((v) => v !== undefined));
+    return Array.from(values).sort(sortPT);
+  };
+
+  // ==============================
+  // DASH / STATS
+  // ==============================
+  const stats = useMemo(() => {
+    const total = processedData.length;
+    const evolucaoCol =
+      columns.find((c) => c.includes("EVOLUCAO") || c.includes("SITUA")) || "EVOLUCAO";
+    const meioCol =
+      columns.find((c) => c.includes("MEIO") || c.includes("VEICULO")) || "MEIO_ACID";
+    const sexoCol = columns.find((c) => c.match(/SEXO/i)) || "SEXO";
+
+    const countByKeyword = (key, word) =>
+      processedData.filter((d) => String(d[key] || "").toLowerCase().includes(word)).length;
+
+    const obitos = countByKeyword(evolucaoCol, "bito");
+    const internados = countByKeyword(evolucaoCol, "intern");
+    const motos = countByKeyword(meioCol, "moto");
+
+    let masc = 0,
+      fem = 0;
+    processedData.forEach((d) => {
+      const s = String(d[sexoCol] || "").toLowerCase().trim();
+      if (s.startsWith("m")) masc++;
+      if (s.startsWith("f")) fem++;
+    });
+
+    const ratio = fem > 0 ? (masc / fem).toFixed(1) : masc > 0 ? String(masc) : "0";
+
+    return { total, obitos, internados, motos, ratio, masc, fem };
+  }, [processedData, columns]);
+
+  // ==============================
+  // CHARTS + MATRIX (APP)
+  // ==============================
+  const charts = useMemo(() => {
+    // ranking por eixo
+    const counts = {};
+    for (const row of processedData) {
+      const key = normalizeVal(row[chartConfig.xAxis]);
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    const barData = Object.entries(counts)
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 20);
+
+    // temporal
+    const dateCol = columns.find((c) => c.includes("DT_") || c.includes("DATA")) || "DT_NOTIFIC";
+    const timeDataMap = {};
+    for (const row of processedData) {
+  const dateObj = parseBRDate(row[dateCol]);
+      if (!dateObj) continue;
+
+      let key = "";
+      if (chartConfig.timeGranularity === "day") key = dateObj.toLocaleDateString("pt-BR");
+      if (chartConfig.timeGranularity === "month")
+        key = `${String(dateObj.getMonth() + 1).padStart(2, "0")}/${dateObj.getFullYear()}`;
+      if (chartConfig.timeGranularity === "year") key = `${dateObj.getFullYear()}`;
+
+      timeDataMap[key] = (timeDataMap[key] || 0) + 1;
+    }
+    const lineData = Object.entries(timeDataMap)
+      .map(([name, value]) => ({ name, value }))
+      .slice(-36);
+
+    // matrix via pairs
+    const pairs = makePairsFromData(processedData, chartConfig.matrixRow, chartConfig.matrixCol);
+    const matrixData = calculateMatrixFromPairs({
+      pairs,
+      rowGroups,
+      colGroups,
+      hiddenRows: Array.from(hiddenMatrixRows),
+      hiddenCols: Array.from(hiddenMatrixCols),
+      matrixSort,
+    });
+
+    return { barData, lineData, matrixData };
+  }, [
+    processedData,
+    columns,
+    chartConfig,
+    rowGroups,
+    colGroups,
+    hiddenMatrixRows,
+    hiddenMatrixCols,
+    matrixSort,
+  ]);
+
+  // ==============================
+  // MATRIX UTILS (APP)
+  // ==============================
+  const toggleHideColumn = (col) => {
+    const next = new Set(hiddenMatrixCols);
+    if (next.has(col)) next.delete(col);
+    else next.add(col);
+    setHiddenMatrixCols(next);
+  };
+
+  const toggleHideRow = (row) => {
+    const next = new Set(hiddenMatrixRows);
+    if (next.has(row)) next.delete(row);
+    else next.add(row);
+    setHiddenMatrixRows(next);
+  };
+
+  const swapMatrixAxes = () => {
+    setChartConfig((p) => ({ ...p, matrixRow: p.matrixCol, matrixCol: p.matrixRow }));
+    setRowGroups([]);
+    setColGroups([]);
+    setHiddenMatrixCols(new Set());
+    setHiddenMatrixRows(new Set());
+  };
+
+  const downloadMatrixCSV = () => {
+    const md = charts.matrixData;
+    const cols = md.cols;
+    const rows = md.rows;
+    const data = md.data;
+    const colTotals = md.colTotals;
+    const unique = md.uniqueRecordsVisibleCount;
+    const hiddenStats = md.hiddenStats;
+
+    let csv = `"${chartConfig.matrixRow} \\ ${chartConfig.matrixCol}"`;
+    cols.forEach((c) => (csv += `,"${c}",""`));
+    csv += `,"TOTAL GERAL",""\n"Métrica"`;
+    cols.forEach(() => (csv += `,"N","%"`));
+    csv += `,"N","%"\n`;
+
+    rows.forEach((r) => {
+      const rowData = data[r];
+      const rTotal = rowData?.rowTotal || 0;
+
+      csv += `"${r}"`;
+      cols.forEach((c) => {
+        const val = rowData?.[c] || 0;
+        let base = 0;
+        if (percentBase === "row") base = rTotal;
+        else if (percentBase === "col") base = colTotals[c] || 0;
+        else base = unique;
+
+        const pct = base > 0 ? (val / base) * 100 : 0;
+        csv += `,${val},"${formatPct(pct)}"`;
+      });
+
+      let rowPctTotal = 0;
+      if (percentBase === "row") rowPctTotal = 100;
+      else rowPctTotal = unique > 0 ? (rTotal / unique) * 100 : 0;
+
+      csv += `,${rTotal},"${formatPct(rowPctTotal)}"\n`;
+    });
+
+    csv += `"TOTAL VISÍVEL"`;
+    cols.forEach((c) => {
+      const val = colTotals[c] || 0;
+      let pct = 0;
+      if (percentBase === "col") pct = 100;
+      else pct = unique > 0 ? (val / unique) * 100 : 0;
+      csv += `,${val},"${formatPct(pct)}"`;
+    });
+    csv += `,${unique} (Únicos),"${formatPct(100)}"\n`;
+
+    csv += `\n"NOTAS METODOLÓGICAS & EXCLUSÕES:"\n`;
+    const baseText =
+      percentBase === "row" ? "Total da Linha" : percentBase === "col" ? "Total da Coluna" : "Total Geral";
+    csv += `"Total de Registros Únicos Considerados: ${unique}. Base de Cálculo Atual: ${baseText}."\n`;
+
+    if (hiddenMatrixCols.size > 0 || hiddenMatrixRows.size > 0) {
+      Array.from(hiddenMatrixCols).forEach((c) => {
+        const v = hiddenStats.cols[c] || 0;
+        csv += `"Ocultado: coluna '${c}' (${v} registros afetados)." \n`;
+      });
+      Array.from(hiddenMatrixRows).forEach((r) => {
+        const v = hiddenStats.rows[r] || 0;
+        csv += `"Ocultado: linha '${r}' (${v} registros afetados)." \n`;
+      });
+    } else {
+      csv += `"Nenhum dado foi excluído da visualização atual."\n`;
+    }
+
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.setAttribute("download", `matriz_${chartConfig.matrixRow}_${chartConfig.matrixCol}.csv`);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  // ==============================
+  // GROUPING (APP)
+  // ==============================
+  const openGroupModal = (target) => {
+    setGroupTarget(target);
+    setGroupName("");
+    setTempGroupValues(new Set());
+    setEditingGroupIndex(null);
+    setGroupSearchTerm("");
+    setIsGroupModalOpen(true);
+  };
+
+  const editGroup = (target, index) => {
+    setGroupTarget(target);
+    const g = target === "row" ? rowGroups[index] : colGroups[index];
+    setGroupName(g.name);
+    setTempGroupValues(new Set(g.values));
+    setEditingGroupIndex(index);
+    setGroupSearchTerm("");
+    setIsGroupModalOpen(true);
+  };
+
+  const saveGroup = () => {
+    if (!groupName.trim() || tempGroupValues.size < 1) return;
+
+    const newGroup = { name: groupName.trim(), values: Array.from(tempGroupValues) };
+    if (groupTarget === "row") {
+      const next = [...rowGroups];
+      if (editingGroupIndex !== null) next[editingGroupIndex] = newGroup;
+      else next.push(newGroup);
+      setRowGroups(next);
+    } else {
+      const next = [...colGroups];
+      if (editingGroupIndex !== null) next[editingGroupIndex] = newGroup;
+      else next.push(newGroup);
+      setColGroups(next);
+    }
+    setIsGroupModalOpen(false);
+  };
+
+  const deleteGroup = (target, index) => {
+    if (target === "row") {
+      const next = [...rowGroups];
+      next.splice(index, 1);
+      setRowGroups(next);
+    } else {
+      const next = [...colGroups];
+      next.splice(index, 1);
+      setColGroups(next);
+    }
+  };
+
+  const groupableValues = useMemo(() => {
+    const colName = groupTarget === "row" ? chartConfig.matrixRow : chartConfig.matrixCol;
+    return getUniqueValues(colName);
+  }, [groupTarget, chartConfig, rawData, rowGroups, colGroups, editingGroupIndex]);
+
+  const filteredGroupableValues = useMemo(() => {
+    const q = groupSearchTerm.toLowerCase();
+    return groupableValues.filter((v) => String(v).toLowerCase().includes(q));
+  }, [groupableValues, groupSearchTerm]);
+
+  const toggleGroupSelectAll = () => {
+    const allShownSelected = filteredGroupableValues.every((v) => tempGroupValues.has(v));
+    const next = new Set(tempGroupValues);
+    if (allShownSelected) filteredGroupableValues.forEach((v) => next.delete(v));
+    else filteredGroupableValues.forEach((v) => next.add(v));
+    setTempGroupValues(next);
+  };
+
+  // ==============================
+  // FILTER MODAL (APP)
+  // ==============================
+  const isDateFilterColumn = useMemo(() => {
+    if (!newFilterColumn) return false;
+    const editingFilter =
+      editingFilterIndex !== null ? activeFilters[editingFilterIndex] : null;
+    if (editingFilter?.type === "date-range" && editingFilter.column === newFilterColumn) {
+      return true;
+    }
+    let valid = 0;
+    let total = 0;
+    rawData.forEach((row) => {
+      const value = row[newFilterColumn];
+      if (!value || value === MISSING_LABEL) return;
+      total += 1;
+      if (parseBRDate(value)) valid += 1;
+    });
+    if (valid === 0) return false;
+    if (total === 0) return false;
+    return valid / total >= 0.5;
+  }, [newFilterColumn, rawData, editingFilterIndex, activeFilters]);
+
+  const startDateInvalid = filterDateStart.trim()
+    ? !parseBRDate(filterDateStart.trim())
+    : false;
+  const endDateInvalid = filterDateEnd.trim()
+    ? !parseBRDate(filterDateEnd.trim())
+    : false;
+  const canApplyFilter = isDateFilterColumn
+    ? (!!(filterDateStart.trim() || filterDateEnd.trim()) || excludeInvalidDates) &&
+      !startDateInvalid &&
+      !endDateInvalid
+    : tempSelectedValues.size > 0;
+
+  const availableValues = useMemo(() => {
+    if (!newFilterColumn) return [];
+    if (isDateFilterColumn) return [];
+    return getUniqueValues(newFilterColumn);
+  }, [newFilterColumn, rawData, isDateFilterColumn]);
+
+  const filteredAvailableValues = useMemo(() => {
+    const q = filterSearchTerm.toLowerCase();
+    return availableValues.filter((v) => String(v).toLowerCase().includes(q));
+  }, [availableValues, filterSearchTerm]);
+
+  const toggleFilterValue = (val) => {
+    const next = new Set(tempSelectedValues);
+    if (next.has(val)) next.delete(val);
+    else next.add(val);
+    setTempSelectedValues(next);
+  };
+
+  const toggleSelectAll = () => {
+    const allShownSelected = filteredAvailableValues.every((v) => tempSelectedValues.has(v));
+    const next = new Set(tempSelectedValues);
+    if (allShownSelected) filteredAvailableValues.forEach((v) => next.delete(v));
+    else filteredAvailableValues.forEach((v) => next.add(v));
+    setTempSelectedValues(next);
+  };
+
+  const applyFilter = () => {
+    if (!newFilterColumn) return;
+    if (isDateFilterColumn) {
+      if (!filterDateStart.trim() && !filterDateEnd.trim() && !excludeInvalidDates) return;
+      if (startDateInvalid || endDateInvalid) return;
+    } else if (tempSelectedValues.size === 0) {
+      return;
+    }
+
+    const f = isDateFilterColumn
+      ? {
+          column: newFilterColumn,
+          type: "date-range",
+          startDate: filterDateStart.trim(),
+          endDate: filterDateEnd.trim(),
+          excludeInvalid: excludeInvalidDates,
+        }
+      : { column: newFilterColumn, values: Array.from(tempSelectedValues) };
+    if (editingFilterIndex !== null) {
+      const next = [...activeFilters];
+      next[editingFilterIndex] = f;
+      setActiveFilters(next);
+    } else {
+      setActiveFilters((p) => [...p, f]);
+    }
+    setIsFilterOpen(false);
+    setTempSelectedValues(new Set());
+    setFilterSearchTerm("");
+    setEditingFilterIndex(null);
+    setFilterDateStart("");
+    setFilterDateEnd("");
+    setExcludeInvalidDates(false);
+  };
+
+  const handleEditFilter = (idx) => {
+    const f = activeFilters[idx];
+    setNewFilterColumn(f.column);
+    if (f.type === "date-range") {
+      setFilterDateStart(f.startDate || "");
+      setFilterDateEnd(f.endDate || "");
+      setExcludeInvalidDates(!!f.excludeInvalid);
+      setTempSelectedValues(new Set());
+    } else {
+      setTempSelectedValues(new Set(f.values));
+      setFilterDateStart("");
+      setFilterDateEnd("");
+      setExcludeInvalidDates(false);
+    }
+    setEditingFilterIndex(idx);
+    setFilterSearchTerm("");
+    setIsFilterOpen(true);
+  };
+
+  // ==============================
+  // REPORT: INSERIR / EDITAR
+  // ==============================
+
+  const openAddToReport = () => {
+    // snapshot do estado atual (inclui ocultações e grupos — corrigindo o bug)
+    const baseTitle = `Cruzamento: ${chartConfig.matrixRow} × ${chartConfig.matrixCol}`;
+
+    setPendingReportMeta({
+      title: baseTitle,
+      subtitle: "",
+      source: "Fonte: (preencher).",
+      notes: "Notas: (preencher).",
+    });
+
+    setPendingItemConfig({
+      matrixRowLabel: chartConfig.matrixRow,
+      matrixColLabel: chartConfig.matrixCol,
+      percentBase,
+      matrixSort: { ...matrixSort },
+      hiddenRows: Array.from(hiddenMatrixRows),
+      hiddenCols: Array.from(hiddenMatrixCols),
+      rowGroups: JSON.parse(JSON.stringify(rowGroups)),
+      colGroups: JSON.parse(JSON.stringify(colGroups)),
+    });
+
+    setReportModalMode("add");
+    setReportEditingId(null);
+    setReportHideTarget("rows");
+    setReportHideSearch("");
+    setIsReportItemModalOpen(true);
+  };
+
+  const openEditReportItem = (id) => {
+    const item = reportItems.find((x) => x.id === id);
+    if (!item) return;
+
+    setPendingReportMeta({ ...item.meta });
+    setPendingItemConfig({
+      matrixRowLabel: item.snapshot?.matrixRowLabel || "",
+      matrixColLabel: item.snapshot?.matrixColLabel || "",
+      percentBase: item.snapshot?.percentBase || "row",
+      matrixSort: item.snapshot?.matrixSort || { row: "desc", col: "desc" },
+      hiddenRows: item.snapshot?.hiddenRows || [],
+      hiddenCols: item.snapshot?.hiddenCols || [],
+      rowGroups: item.snapshot?.rowGroups || [],
+      colGroups: item.snapshot?.colGroups || [],
+    });
+
+    setReportModalMode("edit");
+    setReportEditingId(id);
+    setReportHideTarget("rows");
+    setReportHideSearch("");
+    setIsReportItemModalOpen(true);
+  };
+
+  const upsertReportItem = () => {
+    if (!pendingReportMeta.title?.trim()) return;
+
+    if (reportModalMode === "add") {
+      const pairs = makePairsFromData(processedData, chartConfig.matrixRow, chartConfig.matrixCol);
+
+      const item = {
+        id: `rep_${Date.now()}`,
+        type: "matrix",
+        createdAt: new Date().toISOString(),
+        meta: { ...pendingReportMeta, title: pendingReportMeta.title.trim() },
+        snapshot: {
+          matrixRowLabel: pendingItemConfig.matrixRowLabel,
+          matrixColLabel: pendingItemConfig.matrixColLabel,
+          percentBase: pendingItemConfig.percentBase,
+          matrixSort: pendingItemConfig.matrixSort,
+          hiddenRows: pendingItemConfig.hiddenRows,
+          hiddenCols: pendingItemConfig.hiddenCols,
+          rowGroups: pendingItemConfig.rowGroups,
+          colGroups: pendingItemConfig.colGroups,
+          // contexto (para auditoria)
+          fileName,
+          appliedFilters: JSON.parse(JSON.stringify(activeFilters)),
+          totalRecordsAtInsert: processedData.length,
+        },
+        pairs, // <-- ESSENCIAL: mantém dados para editar depois (sem depender do estado atual)
+      };
+
+      setReportItems((p) => [...p, item]);
+      setIsReportItemModalOpen(false);
+      setActiveTab("report");
+    } else {
+      // editar item existente
+      const id = reportEditingId;
+      setReportItems((p) =>
+        p.map((it) => {
+          if (it.id !== id) return it;
+          return {
+            ...it,
+            meta: { ...pendingReportMeta, title: pendingReportMeta.title.trim() },
+            snapshot: {
+              ...it.snapshot,
+              matrixRowLabel: pendingItemConfig.matrixRowLabel,
+              matrixColLabel: pendingItemConfig.matrixColLabel,
+              percentBase: pendingItemConfig.percentBase,
+              matrixSort: pendingItemConfig.matrixSort,
+              hiddenRows: pendingItemConfig.hiddenRows,
+              hiddenCols: pendingItemConfig.hiddenCols,
+              rowGroups: pendingItemConfig.rowGroups,
+              colGroups: pendingItemConfig.colGroups,
+            },
+          };
+        })
+      );
+      setIsReportItemModalOpen(false);
+    }
+  };
+
+  const deleteReportItem = (id) => {
+    setReportItems((p) => p.filter((x) => x.id !== id));
+  };
+
+  const moveReportItem = (id, dir) => {
+    setReportItems((prev) => {
+      const idx = prev.findIndex((x) => x.id === id);
+      if (idx < 0) return prev;
+      const next = [...prev];
+      const newIdx = dir === "up" ? idx - 1 : idx + 1;
+      if (newIdx < 0 || newIdx >= next.length) return prev;
+      const [item] = next.splice(idx, 1);
+      next.splice(newIdx, 0, item);
+      return next;
+    });
+  };
+
+  const computeReportMatrix = (item) => {
+    const snap = item.snapshot || {};
+    return calculateMatrixFromPairs({
+      pairs: item.pairs || [],
+      rowGroups: snap.rowGroups || [],
+      colGroups: snap.colGroups || [],
+      hiddenRows: snap.hiddenRows || [],
+      hiddenCols: snap.hiddenCols || [],
+      matrixSort: snap.matrixSort || { row: "desc", col: "desc" },
+    });
+  };
+
+  const refreshReportItemFromSnapshot = (id) => {
+    setReportItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        const snap = it.snapshot || {};
+        const pairs = makePairsFromData(
+          processedData,
+          snap.matrixRowLabel || chartConfig.matrixRow,
+          snap.matrixColLabel || chartConfig.matrixCol
+        );
+        return {
+          ...it,
+          pairs,
+          snapshot: {
+            ...snap,
+            fileName,
+            appliedFilters: JSON.parse(JSON.stringify(activeFilters)),
+            totalRecordsAtInsert: processedData.length,
+            refreshedAt: new Date().toISOString(),
+          },
+        };
+      })
+    );
+  };
+
+  const refreshReportItemFromCurrentState = (id) => {
+    const pairs = makePairsFromData(processedData, chartConfig.matrixRow, chartConfig.matrixCol);
+    setReportItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        return {
+          ...it,
+          pairs,
+          snapshot: {
+            ...it.snapshot,
+            matrixRowLabel: chartConfig.matrixRow,
+            matrixColLabel: chartConfig.matrixCol,
+            percentBase,
+            matrixSort: { ...matrixSort },
+            hiddenRows: Array.from(hiddenMatrixRows),
+            hiddenCols: Array.from(hiddenMatrixCols),
+            rowGroups: JSON.parse(JSON.stringify(rowGroups)),
+            colGroups: JSON.parse(JSON.stringify(colGroups)),
+            fileName,
+            appliedFilters: JSON.parse(JSON.stringify(activeFilters)),
+            totalRecordsAtInsert: processedData.length,
+            refreshedAt: new Date().toISOString(),
+          },
+        };
+      })
+    );
+  };
+
+  // ==============================
+  // REPORT EXPORT (WORD/HTML)
+  // ==============================
+  const escapeHtml = (s) =>
+    String(s ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+
+  const buildReportHTML = () => {
+    // ABNT-like: Times 12, 1.5, margens A4
+    const css = `
+      @page { size: A4; margin: 2.5cm 2.0cm; }
+      body { font-family: "Times New Roman", Times, serif; font-size: 12pt; line-height: 1.5; color: #111827; }
+      .center { text-align: center; }
+      .right { text-align: right; }
+      .title { font-weight: 700; text-transform: uppercase; margin: 0; }
+      .meta { margin: 0; font-size: 11pt; }
+      .block { margin-top: 16px; }
+      .table-caption { font-weight: 700; margin: 12px 0 6px 0; }
+      table { width: 100%; border-collapse: collapse; font-size: 10.5pt; line-height: 1.25; }
+      th, td { border: 1px solid #d1d5db; padding: 6px 8px; }
+      th { background: #f3f4f6; }
+      .source { font-size: 10.5pt; margin-top: 6px; }
+      .notes { font-size: 10.5pt; margin-top: 2px; }
+      .small { font-size: 10.5pt; }
+      .pagebreak { page-break-before: always; }
+    `;
+
+    const header = `
+      <div class="center">
+        <p class="title">${escapeHtml(reportSettings.title)}</p>
+        <p class="meta">${escapeHtml(reportSettings.institution)}</p>
+        <p class="meta">${escapeHtml(reportSettings.sector)}</p>
+        <p class="meta">${escapeHtml(reportSettings.period)}</p>
+      </div>
+      <div class="block">
+        <p class="meta">${escapeHtml(reportSettings.author)}</p>
+        <p class="meta">${escapeHtml(reportSettings.locationDate)}</p>
+      </div>
+      <div class="block small">
+        <p><b>Arquivo:</b> ${escapeHtml(fileName)}</p>
+      </div>
+    `;
+
+    const tablesHtml = reportItems
+      .map((it, idx) => {
+        if (it.type !== "matrix") return "";
+        const md = computeReportMatrix(it);
+        const snap = it.snapshot || {};
+        const base = snap.percentBase || "row";
+
+        const rows = md.rows;
+        const cols = md.cols;
+
+        const caption = `Tabela ${idx + 1} – ${it.meta?.title || "Tabela"}`;
+
+        // Monta HTML da tabela com N e %
+        let html = `<div class="block">`;
+        html += `<div class="table-caption">${escapeHtml(caption)}</div>`;
+        if (it.meta?.subtitle) html += `<div class="small">${escapeHtml(it.meta.subtitle)}</div>`;
+
+        html += `<table><thead><tr>`;
+        html += `<th>${escapeHtml(snap.matrixRowLabel || "LINHAS")} \\ ${escapeHtml(
+          snap.matrixColLabel || "COLUNAS"
+        )}</th>`;
+        cols.forEach((c) => {
+          html += `<th>${escapeHtml(c)} (N)</th><th>${escapeHtml(c)} (%)</th>`;
+        });
+        html += `<th>Total (N)</th><th>Total (%)</th>`;
+        html += `</tr></thead><tbody>`;
+
+        rows.forEach((r) => {
+          const rowData = md.data[r];
+          const rTotal = rowData?.rowTotal || 0;
+
+          let rowPctTotal = 0;
+          if (base === "row") rowPctTotal = 100;
+          else rowPctTotal = md.uniqueRecordsVisibleCount > 0 ? (rTotal / md.uniqueRecordsVisibleCount) * 100 : 0;
+
+          html += `<tr><td>${escapeHtml(r)}</td>`;
+          cols.forEach((c) => {
+            const val = rowData?.[c] || 0;
+            let denom = 0;
+            if (base === "row") denom = rTotal;
+            else if (base === "col") denom = md.colTotals[c] || 0;
+            else denom = md.uniqueRecordsVisibleCount;
+
+            const pct = denom > 0 ? (val / denom) * 100 : 0;
+            html += `<td class="right">${val}</td><td class="right">${val > 0 ? formatPct(pct) : "-"}</td>`;
+          });
+          html += `<td class="right"><b>${rTotal}</b></td><td class="right"><b>${formatPct(rowPctTotal)}</b></td>`;
+          html += `</tr>`;
+        });
+
+        // Total geral
+        html += `<tr>`;
+        html += `<td><b>TOTAL GERAL (VISÍVEL)</b></td>`;
+        cols.forEach((c) => {
+          const v = md.colTotals[c] || 0;
+          let pct = 0;
+          if (base === "col") pct = 100;
+          else pct = md.uniqueRecordsVisibleCount > 0 ? (v / md.uniqueRecordsVisibleCount) * 100 : 0;
+          html += `<td class="right"><b>${v}</b></td><td class="right"><b>${v > 0 ? formatPct(pct) : "-"}</b></td>`;
+        });
+        html += `<td class="right"><b>${md.grandTotalVisibleCells}</b></td><td class="right"><b>${formatPct(100)}</b></td>`;
+        html += `</tr>`;
+
+        html += `</tbody></table>`;
+
+        // Fonte + notas + metodológicas (inclui ocultações preservadas)
+        html += `<div class="source">${escapeHtml(it.meta?.source || "")}</div>`;
+        html += `<div class="notes">${escapeHtml(it.meta?.notes || "")}</div>`;
+
+        const baseText = base === "row" ? "Total da Linha" : base === "col" ? "Total da Coluna" : "Total Geral";
+        html += `<div class="small"><b>Total de Registros Únicos Considerados:</b> ${md.uniqueRecordsVisibleCount}. <b>Base %:</b> ${escapeHtml(
+          baseText
+        )}.</div>`;
+
+        const hiddenCols = snap.hiddenCols || [];
+        const hiddenRows = snap.hiddenRows || [];
+        const hiddenColsTotal = hiddenCols.reduce(
+          (sum, col) => sum + (md.hiddenStats?.cols?.[col] || 0),
+          0
+        );
+        const hiddenRowsTotal = hiddenRows.reduce(
+          (sum, row) => sum + (md.hiddenStats?.rows?.[row] || 0),
+          0
+        );
+        const hiddenColsList = hiddenCols
+          .map((col) => `${escapeHtml(col)} (N=${md.hiddenStats?.cols?.[col] || 0})`)
+          .join(", ");
+        const hiddenRowsList = hiddenRows
+          .map((row) => `${escapeHtml(row)} (N=${md.hiddenStats?.rows?.[row] || 0})`)
+          .join(", ");
+
+        html += `<div class="small"><b>Notas metodológicas</b></div>`;
+        html += `<div class="small"><b>Colunas ocultadas:</b> ${hiddenColsList || "Nenhuma"}.`;
+        if (hiddenCols.length) html += ` Ocultos: ${hiddenCols.length} (N=${hiddenColsTotal}).`;
+        html += `</div>`;
+        html += `<div class="small"><b>Linhas ocultadas:</b> ${hiddenRowsList || "Nenhuma"}.`;
+        if (hiddenRows.length) html += ` Ocultos: ${hiddenRows.length} (N=${hiddenRowsTotal}).`;
+        html += `</div>`;
+        html += `<div class="small"><i>As ocultações reduzem o denominador (N) e podem alterar os percentuais.</i></div>`;
+
+        html += `</div>`;
+        return html;
+      })
+      .join("");
+
+    return `<!doctype html><html><head><meta charset="utf-8"/><style>${css}</style></head><body>${header}${tablesHtml}</body></html>`;
+  };
+
+  const exportReportAsDoc = () => {
+    const html = buildReportHTML();
+    const blob = new Blob([html], { type: "application/msword;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.setAttribute("download", `relatorio_epidemio_${new Date().toISOString().slice(0, 10)}.doc`);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const exportReportAsHTML = () => {
+    const html = buildReportHTML();
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.setAttribute("download", `relatorio_epidemio_${new Date().toISOString().slice(0, 10)}.html`);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const printReport = () => {
+    const html = buildReportHTML();
+    const w = window.open("", "_blank");
+    if (!w) {
+      alert("Permita pop-ups para imprimir.");
+      return;
+    }
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+
+  // ==============================
+  // REPORT ITEM MODAL: helpers para ocultar
+  // ==============================
+  const reportItemAllKeys = useMemo(() => {
+    // lista completa (sem ocultações) para permitir editar
+    const fakeItem = {
+      pairs: reportModalMode === "add"
+        ? makePairsFromData(processedData, chartConfig.matrixRow, chartConfig.matrixCol)
+        : (reportItems.find((x) => x.id === reportEditingId)?.pairs || []),
+      snapshot: {
+        rowGroups: pendingItemConfig.rowGroups || [],
+        colGroups: pendingItemConfig.colGroups || [],
+        hiddenRows: [],
+        hiddenCols: [],
+        matrixSort: pendingItemConfig.matrixSort || { row: "desc", col: "desc" },
+      },
+    };
+    const md = calculateMatrixFromPairs({
+      pairs: fakeItem.pairs,
+      rowGroups: fakeItem.snapshot.rowGroups,
+      colGroups: fakeItem.snapshot.colGroups,
+      hiddenRows: [],
+      hiddenCols: [],
+      matrixSort: fakeItem.snapshot.matrixSort,
+    });
+    return { allRows: md.allRows || [], allCols: md.allCols || [] };
+  }, [
+    reportModalMode,
+    processedData,
+    chartConfig.matrixRow,
+    chartConfig.matrixCol,
+    reportItems,
+    reportEditingId,
+    pendingItemConfig.rowGroups,
+    pendingItemConfig.colGroups,
+    pendingItemConfig.matrixSort,
+  ]);
+
+  const togglePendingHidden = (key) => {
+    if (reportHideTarget === "rows") {
+      const set = new Set(pendingItemConfig.hiddenRows || []);
+      if (set.has(key)) set.delete(key);
+      else set.add(key);
+      setPendingItemConfig((p) => ({ ...p, hiddenRows: Array.from(set) }));
+    } else {
+      const set = new Set(pendingItemConfig.hiddenCols || []);
+      if (set.has(key)) set.delete(key);
+      else set.add(key);
+      setPendingItemConfig((p) => ({ ...p, hiddenCols: Array.from(set) }));
+    }
+  };
+
+  // ==============================
+  // RENDER
+  // ==============================
+  const matrixData = charts.matrixData;
+  const hiddenColsCount = hiddenMatrixCols.size;
+  const hiddenRowsCount = hiddenMatrixRows.size;
+  const hiddenColsTotal = Array.from(hiddenMatrixCols).reduce(
+    (sum, col) => sum + (matrixData.hiddenStats?.cols?.[col] || 0),
+    0
+  );
+  const hiddenRowsTotal = Array.from(hiddenMatrixRows).reduce(
+    (sum, row) => sum + (matrixData.hiddenStats?.rows?.[row] || 0),
+    0
+  );
+  const hiddenColsList = Array.from(hiddenMatrixCols).map(
+    (col) => `${col} (N=${matrixData.hiddenStats?.cols?.[col] || 0})`
+  );
+  const hiddenRowsList = Array.from(hiddenMatrixRows).map(
+    (row) => `${row} (N=${matrixData.hiddenStats?.rows?.[row] || 0})`
+  );
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 via-white to-slate-50 text-slate-800">
+      {/* HEADER */}
+      <header className="sticky top-0 z-50 bg-white/80 backdrop-blur border-b border-slate-200">
+        <div className="max-w-[1600px] mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="bg-emerald-500/90 p-2 rounded-2xl shadow-sm">
+              <Activity size={22} className="text-white" />
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold leading-tight text-slate-900">
+                EpidemioAnalytics <span className="text-emerald-600">Pro</span>
+              </h1>
+              <p className="text-[10px] text-slate-500 uppercase tracking-widest">
+                Matriz + Relatório dinâmico (com ocultações preservadas)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="hidden md:flex items-center gap-2 bg-white px-3 py-1.5 rounded-full border border-slate-200 shadow-sm">
+              <FileText size={14} className="text-slate-400" />
+              <span className="text-xs text-slate-600 max-w-[160px] truncate" title={fileName}>
+                {fileName}
+              </span>
+              <label className="cursor-pointer text-emerald-700 hover:text-emerald-600 text-xs font-bold uppercase ml-2 transition-colors">
+                Carregar
+                <input
+                  type="file"
+                  className="hidden"
+                  accept=".csv,.txt,.xls,.xlsx"
+                  onChange={handleFileUpload}
+                />
+              </label>
+            </div>
+
+            <nav className="flex bg-slate-100/70 p-1 rounded-2xl border border-slate-200 shadow-sm">
+              {[
+                { id: "dashboard", icon: LayoutDashboard, label: "Dashboard" },
+                { id: "analysis", icon: TrendingUp, label: "Matriz" },
+                { id: "table", icon: Table, label: "Dados" },
+                { id: "report", icon: FileText, label: "Relatório" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm transition-all ${
+                    activeTab === tab.id
+                      ? "bg-white text-emerald-700 border border-emerald-100 shadow-sm font-semibold"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-white/70"
+                  }`}
+                >
+                  <tab.icon size={16} />
+                  <span className="hidden md:inline">{tab.label}</span>
+                </button>
+              ))}
+            </nav>
+          </div>
+        </div>
+      </header>
+
+      {/* BARRA DE FILTROS */}
+      <div className="bg-white/80 backdrop-blur border-b border-slate-200">
+        <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
+            <Pill className="bg-white">
+              <Filter size={14} className="text-slate-500" />
+              Filtros
+            </Pill>
+            {activeFilters.length === 0 ? (
+              <span className="text-sm text-slate-400 italic">
+                Nenhum filtro aplicado
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap gap-2 items-center">
+            {activeFilters.map((f, idx) => (
+              <Pill key={`${f.column}_${idx}`} className="bg-slate-50">
+                <span className="uppercase text-[10px] text-slate-500 font-bold">
+                  {f.column}:
+                </span>
+                {f.type === "date-range" ? (
+                  <span
+                    className="text-xs text-slate-700 truncate max-w-[200px]"
+                    title={`${f.startDate || ""} → ${f.endDate || ""}`}
+                  >
+                    {(f.startDate || "—")} → {(f.endDate || "—")}
+                    {f.excludeInvalid ? " • sem inválidas" : ""}
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-700 truncate max-w-[160px]" title={(f.values || []).join(", ")}>
+                    {(f.values || []).length === 1 ? f.values[0] : `${f.values.length} selecionados`}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleEditFilter(idx)}
+                  className="p-1 rounded-lg hover:bg-white border border-transparent hover:border-slate-200"
+                  title="Editar filtro"
+                >
+                  <Edit3 size={12} className="text-slate-500" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = [...activeFilters];
+                    next.splice(idx, 1);
+                    setActiveFilters(next);
+                  }}
+                  className="p-1 rounded-lg hover:bg-white border border-transparent hover:border-slate-200"
+                  title="Remover filtro"
+                >
+                  <X size={12} className="text-slate-500" />
+                </button>
+              </Pill>
+            ))}
+          </div>
+
+          <div className="ml-auto flex items-center gap-2">
+            {activeFilters.length > 0 ? (
+              <SoftButton
+                variant="subtle"
+                onClick={() => setActiveFilters([])}
+                className="px-3"
+                title="Limpar filtros"
+              >
+                <RefreshCcw size={14} />
+                Limpar
+              </SoftButton>
+            ) : null}
+
+            <SoftButton
+              variant="default"
+              onClick={() => setIsSavePresetModalOpen(true)}
+              title="Salvar preset"
+            >
+              <Save size={14} />
+              Salvar
+            </SoftButton>
+
+            <SoftButton
+              variant="default"
+              onClick={() => setIsPresetModalOpen(true)}
+              title="Carregar preset"
+              className="relative"
+            >
+              <FolderOpen size={14} />
+              Carregar
+              <span className="ml-1 text-[10px] text-slate-500 font-bold">
+                ({allPresets.length})
+              </span>
+            </SoftButton>
+
+            <SoftButton
+              variant="primary"
+              onClick={() => {
+                setIsFilterOpen(true);
+                setTempSelectedValues(new Set());
+                setFilterSearchTerm("");
+                setColumnSearchTerm("");
+                setEditingFilterIndex(null);
+                setFilterDateStart("");
+                setFilterDateEnd("");
+                setExcludeInvalidDates(false);
+              }}
+              title="Adicionar filtro"
+            >
+              <Plus size={14} />
+              Adicionar
+            </SoftButton>
+          </div>
+        </div>
+      </div>
+
+      {/* MODAL SALVAR PRESET */}
+      <ModalShell
+        open={isSavePresetModalOpen}
+        onClose={() => setIsSavePresetModalOpen(false)}
+        title="Salvar configuração de filtros"
+        icon={Save}
+      >
+        <div className="grid grid-cols-1 gap-3">
+          <div>
+            <label className="text-xs font-bold text-slate-500 uppercase">Nome do preset</label>
+            <input
+              className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              placeholder="Ex.: I GERES – 2025"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <SoftButton variant="default" onClick={() => setIsSavePresetModalOpen(false)}>
+              Cancelar
+            </SoftButton>
+            <SoftButton variant="primary" onClick={saveCurrentPreset} disabled={!presetName.trim()}>
+              Salvar
+            </SoftButton>
+          </div>
+        </div>
+      </ModalShell>
+
+      {/* MODAL CARREGAR PRESET */}
+      <ModalShell
+        open={isPresetModalOpen}
+        onClose={() => setIsPresetModalOpen(false)}
+        title="Carregar filtros salvos"
+        icon={FolderOpen}
+      >
+        <div className="space-y-2 max-h-[420px] overflow-y-auto">
+          {allPresets.map((p) => (
+            <div
+              key={p.id}
+              className={`p-3 rounded-2xl border ${
+                p.isSystem ? "border-emerald-100 bg-emerald-50/40" : "border-slate-200 bg-white"
+              } flex items-center justify-between`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <p className="font-bold text-slate-900 truncate">{p.name}</p>
+                  {p.isSystem ? (
+                    <Pill className="bg-white border-emerald-200 text-emerald-700">
+                      <Lock size={12} />
+                      Sistema
+                    </Pill>
+                  ) : null}
+                </div>
+                <p className="text-xs text-slate-500">
+                  {p.date} • {(p.filters || []).length} filtros
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <SoftButton variant="primary" onClick={() => loadPreset(p)} className="px-3 py-2">
+                  Aplicar
+                </SoftButton>
+                {p.isSystem ? (
+                  <span className="text-slate-300">
+                    <Lock size={16} />
+                  </span>
+                ) : (
+                  <SoftButton variant="danger" onClick={() => deletePreset(p.id)} title="Excluir preset">
+                    <Trash2 size={14} />
+                  </SoftButton>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </ModalShell>
+
+      {/* MODAL FILTRO */}
+      <ModalShell
+        open={isFilterOpen}
+        onClose={() => setIsFilterOpen(false)}
+        title={editingFilterIndex !== null ? "Editar filtro" : "Adicionar filtro"}
+        icon={Filter}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div className="md:col-span-4">
+            <label className="text-xs font-bold text-slate-500 uppercase">Coluna</label>
+            <div className="relative mt-1">
+              <Search size={14} className="absolute left-3 top-3 text-slate-400" />
+              <input
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                placeholder="Buscar coluna..."
+                value={columnSearchTerm}
+                onChange={(e) => setColumnSearchTerm(e.target.value)}
+              />
+            </div>
+            <div className="mt-2 max-h-[320px] overflow-y-auto border border-slate-200 rounded-2xl bg-white p-1">
+              {columns
+                .filter((c) => c.toLowerCase().includes(columnSearchTerm.toLowerCase()))
+                .map((c) => (
+                  <button
+                    type="button"
+                    key={c}
+                    onClick={() => {
+                      setNewFilterColumn(c);
+                      setTempSelectedValues(new Set());
+                      setFilterSearchTerm("");
+                      setFilterDateStart("");
+                      setFilterDateEnd("");
+                      setExcludeInvalidDates(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-xl text-sm transition-colors ${
+                      newFilterColumn === c
+                        ? "bg-emerald-50 text-emerald-700 font-bold"
+                        : "text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+            </div>
+          </div>
+
+          <div className="md:col-span-8">
+            {isDateFilterColumn ? (
+              <div className="space-y-3">
+                <div className="flex items-end justify-between">
+                  <label className="text-xs font-bold text-slate-500 uppercase">
+                    Intervalo de datas
+                  </label>
+                  <span className="text-[10px] text-slate-400">
+                    Formato obrigatório: DD/MM/AAAA
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-500">Data inicial</label>
+                    <input
+                      className={`mt-1 w-full px-3 py-2 rounded-xl border focus:outline-none ${
+                        startDateInvalid ? "border-red-300 focus:border-red-400" : "border-slate-200 focus:border-emerald-300"
+                      }`}
+                      placeholder="Ex.: 01/01/2024"
+                      value={filterDateStart}
+                      onChange={(e) => setFilterDateStart(e.target.value)}
+                    />
+                    {startDateInvalid ? (
+                      <p className="mt-1 text-[11px] text-red-500">
+                        Data inválida. Use DD/MM/AAAA.
+                      </p>
+                    ) : null}
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-500">Data final</label>
+                    <input
+                      className={`mt-1 w-full px-3 py-2 rounded-xl border focus:outline-none ${
+                        endDateInvalid ? "border-red-300 focus:border-red-400" : "border-slate-200 focus:border-emerald-300"
+                      }`}
+                      placeholder="Ex.: 31/12/2024"
+                      value={filterDateEnd}
+                      onChange={(e) => setFilterDateEnd(e.target.value)}
+                    />
+                    {endDateInvalid ? (
+                      <p className="mt-1 text-[11px] text-red-500">
+                        Data inválida. Use DD/MM/AAAA.
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={excludeInvalidDates}
+                    onChange={(e) => setExcludeInvalidDates(e.target.checked)}
+                  />
+                  Excluir datas inválidas
+                </label>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-end justify-between">
+                  <label className="text-xs font-bold text-slate-500 uppercase">
+                    Valores ({tempSelectedValues.size})
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleSelectAll}
+                      className="text-xs font-bold text-emerald-700 hover:underline"
+                    >
+                      Selecionar todos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTempSelectedValues(new Set())}
+                      className="text-xs font-bold text-slate-500 hover:underline"
+                    >
+                      Limpar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative mt-2">
+                  <Search size={16} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    className="w-full pl-10 pr-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                    placeholder={`Filtrar valores em ${newFilterColumn}...`}
+                    value={filterSearchTerm}
+                    onChange={(e) => setFilterSearchTerm(e.target.value)}
+                  />
+                </div>
+
+                <div className="mt-2 max-h-[320px] overflow-y-auto border border-slate-200 rounded-2xl bg-slate-50 p-2">
+                  {filteredAvailableValues.slice(0, 150).map((val) => {
+                    const checked = tempSelectedValues.has(val);
+                    return (
+                      <label
+                        key={val}
+                        className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-colors ${
+                          checked ? "bg-emerald-50 border border-emerald-100" : "hover:bg-white"
+                        }`}
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-lg border flex items-center justify-center ${
+                            checked ? "bg-emerald-500 border-emerald-500" : "bg-white border-slate-300"
+                          }`}
+                        >
+                          {checked ? <CheckSquare size={14} className="text-white" /> : null}
+                        </span>
+                        <input
+                          type="checkbox"
+                          className="hidden"
+                          checked={checked}
+                          onChange={() => toggleFilterValue(val)}
+                        />
+                        <span className="text-sm text-slate-700 truncate">{val}</span>
+                      </label>
+                    );
+                  })}
+                  {filteredAvailableValues.length === 0 ? (
+                    <div className="py-10 text-center text-slate-400">
+                      <Info className="inline-block mb-2" />
+                      <div>Nenhum valor encontrado.</div>
+                    </div>
+                  ) : null}
+                  {filteredAvailableValues.length > 150 ? (
+                    <div className="mt-2 text-xs text-slate-500 text-center">
+                      Mostrando 150 de {filteredAvailableValues.length}. Use a busca para refinar.
+                    </div>
+                  ) : null}
+                </div>
+              </>
+            )}
+
+            <div className="mt-4 flex justify-end gap-2">
+              <SoftButton variant="default" onClick={() => setIsFilterOpen(false)}>
+                Cancelar
+              </SoftButton>
+              <SoftButton
+                variant="primary"
+                onClick={applyFilter}
+                disabled={!canApplyFilter}
+              >
+                <Filter size={16} />
+                {editingFilterIndex !== null ? "Salvar alterações" : "Aplicar filtro"}
+              </SoftButton>
+            </div>
+          </div>
+        </div>
+      </ModalShell>
+
+      {/* MODAL GRUPOS (APP) */}
+      <ModalShell
+        open={isGroupModalOpen}
+        onClose={() => setIsGroupModalOpen(false)}
+        title={`Gerenciar grupos (${groupTarget === "row" ? "Linhas" : "Colunas"})`}
+        icon={Layers}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div className="md:col-span-6">
+            <p className="text-xs font-bold text-slate-500 uppercase mb-2">Grupos existentes</p>
+            <div className="space-y-2 max-h-[260px] overflow-y-auto">
+              {(groupTarget === "row" ? rowGroups : colGroups).map((g, i) => (
+                <div
+                  key={i}
+                  className="p-3 rounded-2xl border border-slate-200 bg-white flex justify-between items-center"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{g.name}</p>
+                    <p className="text-xs text-slate-500 truncate">
+                      {(g.values || []).join(", ")}
+                    </p>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <SoftButton variant="default" onClick={() => editGroup(groupTarget, i)} title="Editar">
+                      <Edit3 size={14} />
+                    </SoftButton>
+                    <SoftButton variant="danger" onClick={() => deleteGroup(groupTarget, i)} title="Excluir">
+                      <Trash2 size={14} />
+                    </SoftButton>
+                  </div>
+                </div>
+              ))}
+              {(groupTarget === "row" ? rowGroups : colGroups).length === 0 ? (
+                <div className="text-sm text-slate-400 italic">Nenhum grupo criado.</div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="md:col-span-6">
+            <p className="text-xs font-bold text-slate-500 uppercase mb-2">
+              {editingGroupIndex !== null ? "Editar grupo" : "Criar novo grupo"}
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-slate-500 uppercase">Nome do grupo</label>
+                <input
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="Ex.: OUTROS"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-end justify-between">
+                  <label className="text-xs font-bold text-slate-500 uppercase">
+                    Selecione valores ({tempGroupValues.size})
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleGroupSelectAll}
+                      className="text-xs font-bold text-emerald-700 hover:underline"
+                    >
+                      Selecionar todos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTempGroupValues(new Set())}
+                      className="text-xs font-bold text-slate-500 hover:underline"
+                    >
+                      Limpar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative mt-2">
+                  <Search size={14} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                    placeholder="Buscar valor..."
+                    value={groupSearchTerm}
+                    onChange={(e) => setGroupSearchTerm(e.target.value)}
+                  />
+                </div>
+
+                <div className="mt-2 max-h-[260px] overflow-y-auto border border-slate-200 rounded-2xl bg-slate-50 p-2">
+                  {filteredGroupableValues.map((val) => (
+                    <label key={val} className="flex items-center gap-2 p-2 rounded-xl hover:bg-white cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tempGroupValues.has(val)}
+                        onChange={() => {
+                          const next = new Set(tempGroupValues);
+                          if (next.has(val)) next.delete(val);
+                          else next.add(val);
+                          setTempGroupValues(next);
+                        }}
+                      />
+                      <span className="text-sm text-slate-700 truncate">{val}</span>
+                    </label>
+                  ))}
+                  {filteredGroupableValues.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-400">
+                      Nenhum valor encontrado.
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <SoftButton variant="default" onClick={() => setIsGroupModalOpen(false)}>
+                  Cancelar
+                </SoftButton>
+                <SoftButton
+                  variant="primary"
+                  onClick={saveGroup}
+                  disabled={!groupName.trim() || tempGroupValues.size < 1}
+                >
+                  {editingGroupIndex !== null ? "Atualizar" : "Criar"}
+                </SoftButton>
+              </div>
+            </div>
+          </div>
+        </div>
+      </ModalShell>
+
+      {/* MODAL REPORT ITEM (ADD/EDIT) */}
+      <ModalShell
+        open={isReportItemModalOpen}
+        onClose={() => setIsReportItemModalOpen(false)}
+        title={reportModalMode === "add" ? "Inserir tabela no relatório" : "Editar tabela do relatório"}
+        icon={FileText}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div className="md:col-span-7 space-y-3">
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase">Título da tabela</label>
+              <input
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                value={pendingReportMeta.title}
+                onChange={(e) => setPendingReportMeta((p) => ({ ...p, title: e.target.value }))}
+                placeholder="Ex.: Distribuição por..."
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase">Subtítulo (opcional)</label>
+              <input
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                value={pendingReportMeta.subtitle}
+                onChange={(e) => setPendingReportMeta((p) => ({ ...p, subtitle: e.target.value }))}
+                placeholder="Ex.: I Região de Saúde – 2025"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase">Fonte</label>
+              <textarea
+                rows={2}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                value={pendingReportMeta.source}
+                onChange={(e) => setPendingReportMeta((p) => ({ ...p, source: e.target.value }))}
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase">Notas</label>
+              <textarea
+                rows={2}
+                className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                value={pendingReportMeta.notes}
+                onChange={(e) => setPendingReportMeta((p) => ({ ...p, notes: e.target.value }))}
+              />
+            </div>
+
+            <SoftCard className="p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="font-bold text-slate-900">Configurações da tabela</p>
+                  <p className="text-xs text-slate-500">
+                    Percentual, ordenação, grupos e ocultações (persistem no relatório).
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Pill className="bg-white">
+                  <span className="text-[10px] uppercase text-slate-500 font-bold">Base %</span>
+                  <span className="text-xs text-slate-700 ml-1">
+                    {pendingItemConfig.percentBase === "row"
+                      ? "Linha"
+                      : pendingItemConfig.percentBase === "col"
+                      ? "Coluna"
+                      : "Total"}
+                  </span>
+                </Pill>
+
+                <div className="flex rounded-xl border border-slate-200 overflow-hidden bg-white shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => setPendingItemConfig((p) => ({ ...p, percentBase: "row" }))}
+                    className={`px-3 py-2 text-xs font-bold ${
+                      pendingItemConfig.percentBase === "row"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Linha
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingItemConfig((p) => ({ ...p, percentBase: "col" }))}
+                    className={`px-3 py-2 text-xs font-bold ${
+                      pendingItemConfig.percentBase === "col"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Coluna
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingItemConfig((p) => ({ ...p, percentBase: "total" }))}
+                    className={`px-3 py-2 text-xs font-bold ${
+                      pendingItemConfig.percentBase === "total"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    Total
+                  </button>
+                </div>
+
+                <SortButton
+                  label="Linhas"
+                  currentSort={pendingItemConfig.matrixSort.row}
+                  onChange={(v) =>
+                    setPendingItemConfig((p) => ({ ...p, matrixSort: { ...p.matrixSort, row: v } }))
+                  }
+                />
+                <SortButton
+                  label="Colunas"
+                  currentSort={pendingItemConfig.matrixSort.col}
+                  onChange={(v) =>
+                    setPendingItemConfig((p) => ({ ...p, matrixSort: { ...p.matrixSort, col: v } }))
+                  }
+                />
+              </div>
+            </SoftCard>
+          </div>
+
+          <div className="md:col-span-5 space-y-3">
+            <SoftCard className="p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="font-bold text-slate-900">Ocultar / Mostrar</p>
+                  <p className="text-xs text-slate-500">
+                    Correção do bug: ocultações ficam salvas no item do relatório.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReportHideTarget("rows")}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+                      reportHideTarget === "rows"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    Linhas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportHideTarget("cols")}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+                      reportHideTarget === "cols"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    Colunas
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative mt-3">
+                <Search size={14} className="absolute left-3 top-3 text-slate-400" />
+                <input
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                  placeholder="Buscar..."
+                  value={reportHideSearch}
+                  onChange={(e) => setReportHideSearch(e.target.value)}
+                />
+              </div>
+
+              <div className="mt-3 max-h-[360px] overflow-y-auto border border-slate-200 rounded-2xl bg-slate-50 p-2">
+                {(reportHideTarget === "rows" ? reportItemAllKeys.allRows : reportItemAllKeys.allCols)
+                  .filter((k) => k.toLowerCase().includes(reportHideSearch.toLowerCase()))
+                  .slice(0, 250)
+                  .map((k) => {
+                    const isHidden =
+                      reportHideTarget === "rows"
+                        ? (pendingItemConfig.hiddenRows || []).includes(k)
+                        : (pendingItemConfig.hiddenCols || []).includes(k);
+                    return (
+                      <label
+                        key={k}
+                        className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition-colors ${
+                          isHidden ? "bg-white border border-slate-200" : "hover:bg-white"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={!isHidden}
+                          onChange={() => togglePendingHidden(k)}
+                        />
+                        <span className="text-sm text-slate-700 truncate">{k}</span>
+                        <span className="ml-auto text-[10px] font-bold text-slate-400">
+                          {isHidden ? "OCULTA" : "VISÍVEL"}
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+
+              <div className="mt-3 flex justify-end gap-2">
+                <SoftButton variant="default" onClick={() => setIsReportItemModalOpen(false)}>
+                  Cancelar
+                </SoftButton>
+                <SoftButton variant="primary" onClick={upsertReportItem}>
+                  {reportModalMode === "add" ? "Inserir no relatório" : "Salvar alterações"}
+                </SoftButton>
+              </div>
+            </SoftCard>
+
+            <SoftCard className="p-4">
+              <p className="font-bold text-slate-900 mb-1">Dica (UX)</p>
+              <p className="text-xs text-slate-500">
+                Você pode inserir várias tabelas e depois reorganizar e exportar (Word/HTML/PDF via impressão).
+                As tabelas do relatório ficam independentes do estado atual da Matriz (dados e ocultações).
+              </p>
+            </SoftCard>
+          </div>
+        </div>
+      </ModalShell>
+
+      {/* MAIN */}
+      <main className="max-w-[1600px] mx-auto px-4 py-6">
+        {/* KPI */}
+        {(activeTab === "dashboard" || activeTab === "analysis") && (
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+            <SoftCard className="p-5">
+              <p className="text-slate-500 text-xs font-bold uppercase mb-1">
+                Total analisado
+              </p>
+              <h3 className="text-3xl font-bold text-slate-900">
+                {stats.total.toLocaleString()}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Registros após filtros
+              </p>
+            </SoftCard>
+            <SoftCard className="p-5">
+              <p className="text-slate-500 text-xs font-bold uppercase mb-1">
+                Óbitos identificados
+              </p>
+              <h3 className="text-3xl font-bold text-slate-900">
+                {stats.obitos.toLocaleString()}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Busca por “bito” na evolução
+              </p>
+            </SoftCard>
+            <SoftCard className="p-5">
+              <p className="text-slate-500 text-xs font-bold uppercase mb-1">
+                Envolvendo motos
+              </p>
+              <h3 className="text-3xl font-bold text-slate-900">
+                {stats.motos.toLocaleString()}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Busca por “moto” no meio
+              </p>
+            </SoftCard>
+            <SoftCard className="p-5">
+              <p className="text-slate-500 text-xs font-bold uppercase mb-1">
+                Internações
+              </p>
+              <h3 className="text-3xl font-bold text-slate-900">
+                {stats.internados.toLocaleString()}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Razão M/F: {stats.ratio}
+              </p>
+            </SoftCard>
+          </div>
+        )}
+
+        {/* DASHBOARD */}
+        {activeTab === "dashboard" && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 mb-6">
+            <SoftCard className="p-5 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <p className="text-xs font-bold uppercase text-slate-500">Ranking por variável</p>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    Top 20 por {chartConfig.xAxis}
+                  </h3>
+                </div>
+                <div className="min-w-[220px]">
+                  <SearchableSelect
+                    label="Variável"
+                    value={chartConfig.xAxis}
+                    options={columns}
+                    onChange={(v) => setChartConfig((p) => ({ ...p, xAxis: v }))}
+                  />
+                </div>
+              </div>
+              <div className="h-[320px] overflow-auto">
+                <SimpleBarChart data={charts.barData} />
+              </div>
+            </SoftCard>
+
+            <SoftCard className="p-5 lg:col-span-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <p className="text-xs font-bold uppercase text-slate-500">Série temporal</p>
+                  <h3 className="text-lg font-bold text-slate-900">Tendência de notificações</h3>
+                </div>
+                <div className="flex gap-2">
+                  {["day", "month", "year"].map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setChartConfig((p) => ({ ...p, timeGranularity: g }))}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                        chartConfig.timeGranularity === g
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                      }`}
+                    >
+                      {g === "day" ? "Dia" : g === "month" ? "Mês" : "Ano"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="h-[320px]">
+                <SimpleLineChart data={charts.lineData} />
+              </div>
+            </SoftCard>
+          </div>
+        )}
+
+        {/* MATRIX */}
+        {activeTab === "analysis" && (
+          <div className="space-y-4 mb-6">
+            <SoftCard className="p-5">
+              <div className="flex flex-wrap items-end gap-3">
+                <SearchableSelect
+                  label="Linha"
+                  value={chartConfig.matrixRow}
+                  options={columns}
+                  onChange={(v) => setChartConfig((p) => ({ ...p, matrixRow: v }))}
+                />
+                <SearchableSelect
+                  label="Coluna"
+                  value={chartConfig.matrixCol}
+                  options={columns}
+                  onChange={(v) => setChartConfig((p) => ({ ...p, matrixCol: v }))}
+                />
+                <SoftButton variant="default" onClick={swapMatrixAxes} title="Inverter eixos">
+                  <ArrowRightLeft size={14} />
+                  Inverter
+                </SoftButton>
+                <div className="flex rounded-xl border border-slate-200 overflow-hidden bg-white shadow-sm">
+                  {[
+                    { id: "row", label: "Linha" },
+                    { id: "col", label: "Coluna" },
+                    { id: "total", label: "Total" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPercentBase(opt.id)}
+                      className={`px-3 py-2 text-xs font-bold ${
+                        percentBase === opt.id
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "text-slate-600 hover:bg-slate-50"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <SortButton
+                  label="Linhas"
+                  currentSort={matrixSort.row}
+                  onChange={(v) => setMatrixSort((p) => ({ ...p, row: v }))}
+                />
+                <SortButton
+                  label="Colunas"
+                  currentSort={matrixSort.col}
+                  onChange={(v) => setMatrixSort((p) => ({ ...p, col: v }))}
+                />
+                <SoftButton variant="subtle" onClick={() => openGroupModal("row")}> 
+                  <Layers size={14} />
+                  Grupos (Linhas)
+                </SoftButton>
+                <SoftButton variant="subtle" onClick={() => openGroupModal("col")}> 
+                  <Layers size={14} />
+                  Grupos (Colunas)
+                </SoftButton>
+                <SoftButton variant="default" onClick={downloadMatrixCSV}>
+                  <Download size={14} />
+                  Baixar CSV
+                </SoftButton>
+                <SoftButton variant="primary" onClick={openAddToReport}>
+                  <FileText size={14} />
+                  Inserir no relatório
+                </SoftButton>
+              </div>
+            </SoftCard>
+
+            <SoftCard className="p-5 overflow-x-auto">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <p className="text-xs font-bold uppercase text-slate-500">Matriz</p>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {chartConfig.matrixRow} × {chartConfig.matrixCol}
+                  </h3>
+                </div>
+                <Pill>
+                  <span className="text-[10px] uppercase text-slate-500 font-bold">Registros únicos</span>
+                  <span className="text-xs text-slate-700 ml-1">
+                    {matrixData.uniqueRecordsVisibleCount.toLocaleString()}
+                  </span>
+                </Pill>
+              </div>
+
+              {matrixData.rows.length === 0 || matrixData.cols.length === 0 ? (
+                <div className="text-center text-slate-400 py-10">Sem dados suficientes para gerar a matriz.</div>
+              ) : (
+                <div className="space-y-3">
+                  <table className="min-w-full text-xs border-collapse">
+                  <thead>
+                    <tr>
+                      <th className="border border-slate-200 bg-slate-50 px-3 py-2 text-left" rowSpan={2}>
+                        {chartConfig.matrixRow} \ {chartConfig.matrixCol}
+                      </th>
+                      {matrixData.cols.map((c) => (
+                        <th key={`${c}_head`} className="border border-slate-200 bg-slate-50 px-3 py-2" colSpan={2}>
+                          <div className="flex items-center gap-2">
+                            <span className="truncate max-w-[140px]" title={c}>{c}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleHideColumn(c)}
+                              className="text-slate-400 hover:text-slate-700"
+                              title={hiddenMatrixCols.has(c) ? "Mostrar coluna" : "Ocultar coluna"}
+                            >
+                              {hiddenMatrixCols.has(c) ? <EyeOff size={12} /> : <Eye size={12} />}
+                            </button>
+                          </div>
+                          {hiddenColsCount > 0 ? (
+                            <div className="mt-1 text-[10px] text-slate-400">
+                              Ocultos: {hiddenColsCount} (N={hiddenColsTotal})
+                            </div>
+                          ) : null}
+                        </th>
+                      ))}
+                      <th className="border border-slate-200 bg-slate-50 px-3 py-2" colSpan={2}>
+                        Total
+                      </th>
+                    </tr>
+                    <tr>
+                      {matrixData.cols.map((c) => (
+                        <React.Fragment key={`${c}_labels`}>
+                          <th className="border border-slate-200 bg-white px-2 py-1">N</th>
+                          <th className="border border-slate-200 bg-white px-2 py-1">%</th>
+                        </React.Fragment>
+                      ))}
+                      <th className="border border-slate-200 bg-white px-2 py-1">N</th>
+                      <th className="border border-slate-200 bg-white px-2 py-1">%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matrixData.rows.map((r) => {
+                      const rowData = matrixData.data[r];
+                      const rTotal = rowData?.rowTotal || 0;
+                      const rowPctTotal = percentBase === "row"
+                        ? 100
+                        : matrixData.uniqueRecordsVisibleCount > 0
+                        ? (rTotal / matrixData.uniqueRecordsVisibleCount) * 100
+                        : 0;
+                      return (
+                        <tr key={r}>
+                          <td className="border border-slate-200 bg-slate-50 px-3 py-2 text-left">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate max-w-[180px]" title={r}>{r}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleHideRow(r)}
+                                className="text-slate-400 hover:text-slate-700"
+                                title={hiddenMatrixRows.has(r) ? "Mostrar linha" : "Ocultar linha"}
+                              >
+                                {hiddenMatrixRows.has(r) ? <EyeOff size={12} /> : <Eye size={12} />}
+                              </button>
+                            </div>
+                          </td>
+                          {matrixData.cols.map((c) => {
+                            const val = rowData?.[c] || 0;
+                            let denom = 0;
+                            if (percentBase === "row") denom = rTotal;
+                            else if (percentBase === "col") denom = matrixData.colTotals[c] || 0;
+                            else denom = matrixData.uniqueRecordsVisibleCount;
+                            const pct = denom > 0 ? (val / denom) * 100 : 0;
+                            return (
+                              <React.Fragment key={`${r}_${c}`}>
+                                <td className="border border-slate-200 px-2 py-1 text-right">{val}</td>
+                                <td className="border border-slate-200 px-2 py-1 text-right">
+                                  {val > 0 ? formatPct(pct) : "-"}
+                                </td>
+                              </React.Fragment>
+                            );
+                          })}
+                          <td className="border border-slate-200 px-2 py-1 text-right font-semibold">{rTotal}</td>
+                          <td className="border border-slate-200 px-2 py-1 text-right font-semibold">
+                            {formatPct(rowPctTotal)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    <tr>
+                      <td className="border border-slate-200 bg-slate-50 px-3 py-2 font-bold">TOTAL VISÍVEL</td>
+                      {matrixData.cols.map((c) => {
+                        const val = matrixData.colTotals[c] || 0;
+                        let pct = 0;
+                        if (percentBase === "col") pct = 100;
+                        else pct = matrixData.uniqueRecordsVisibleCount > 0
+                          ? (val / matrixData.uniqueRecordsVisibleCount) * 100
+                          : 0;
+                        return (
+                          <React.Fragment key={`${c}_total`}>
+                            <td className="border border-slate-200 px-2 py-1 text-right font-semibold">{val}</td>
+                            <td className="border border-slate-200 px-2 py-1 text-right font-semibold">
+                              {val > 0 ? formatPct(pct) : "-"}
+                            </td>
+                          </React.Fragment>
+                        );
+                      })}
+                      <td className="border border-slate-200 px-2 py-1 text-right font-semibold">
+                        {matrixData.grandTotalVisibleCells}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-1 text-right font-semibold">
+                        {formatPct(100)}
+                      </td>
+                    </tr>
+                  </tbody>
+                  </table>
+                  <div className="text-[11px] text-slate-500 space-y-1">
+                  <p className="font-semibold text-slate-600">Notas metodológicas</p>
+                  <p>
+                    <span className="font-semibold text-slate-600">Colunas ocultadas:</span>{" "}
+                    {hiddenColsList.length ? hiddenColsList.join(", ") : "Nenhuma"}.{" "}
+                    {hiddenColsCount > 0 ? `Ocultos: ${hiddenColsCount} (N=${hiddenColsTotal}).` : ""}
+                  </p>
+                  <p>
+                    <span className="font-semibold text-slate-600">Linhas ocultadas:</span>{" "}
+                    {hiddenRowsList.length ? hiddenRowsList.join(", ") : "Nenhuma"}.{" "}
+                    {hiddenRowsCount > 0 ? `Ocultos: ${hiddenRowsCount} (N=${hiddenRowsTotal}).` : ""}
+                  </p>
+                  <p className="italic text-slate-400">
+                    As ocultações reduzem o denominador (N) e podem alterar os percentuais.
+                  </p>
+                  </div>
+                </div>
+              )}
+            </SoftCard>
+
+            <SoftCard className="p-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="font-bold text-slate-900">Ocultar linhas</p>
+                    <span className="text-xs text-slate-500">
+                      {hiddenMatrixRows.size} ocultas
+                    </span>
+                  </div>
+                  <div className="max-h-[240px] overflow-y-auto border border-slate-200 rounded-2xl bg-slate-50 p-2">
+                    {matrixData.allRows.map((r) => (
+                      <label key={r} className="flex items-center gap-3 p-2 rounded-xl cursor-pointer hover:bg-white">
+                        <input
+                          type="checkbox"
+                          checked={!hiddenMatrixRows.has(r)}
+                          onChange={() => toggleHideRow(r)}
+                        />
+                        <span className="text-sm text-slate-700 truncate">{r}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="font-bold text-slate-900">Ocultar colunas</p>
+                    <span className="text-xs text-slate-500">
+                      {hiddenMatrixCols.size} ocultas
+                    </span>
+                  </div>
+                  <div className="max-h-[240px] overflow-y-auto border border-slate-200 rounded-2xl bg-slate-50 p-2">
+                    {matrixData.allCols.map((c) => (
+                      <label key={c} className="flex items-center gap-3 p-2 rounded-xl cursor-pointer hover:bg-white">
+                        <input
+                          type="checkbox"
+                          checked={!hiddenMatrixCols.has(c)}
+                          onChange={() => toggleHideColumn(c)}
+                        />
+                        <span className="text-sm text-slate-700 truncate">{c}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </SoftCard>
+          </div>
+        )}
+
+        {/* TABLE */}
+        {activeTab === "table" && (
+          <SoftCard className="p-5 mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <p className="text-xs font-bold uppercase text-slate-500">Base filtrada</p>
+                <h3 className="text-lg font-bold text-slate-900">Registros detalhados</h3>
+              </div>
+              <Pill>
+                <span className="text-[10px] uppercase text-slate-500 font-bold">Mostrando</span>
+                <span className="text-xs text-slate-700 ml-1">
+                  {Math.min(processedData.length, 200)} de {processedData.length}
+                </span>
+              </Pill>
+            </div>
+            <div className="overflow-auto border border-slate-200 rounded-2xl">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-50">
+                  <tr>
+                    {columns.map((c) => (
+                      <th key={c} className="border border-slate-200 px-3 py-2 text-left whitespace-nowrap">
+                        {c}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {processedData.slice(0, 200).map((row) => (
+                    <tr key={row._id} className="odd:bg-white even:bg-slate-50">
+                      {columns.map((c) => (
+                        <td key={`${row._id}_${c}`} className="border border-slate-200 px-3 py-2 whitespace-nowrap">
+                          {row[c]}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </SoftCard>
+        )}
+
+        {/* REPORT */}
+        {activeTab === "report" && (
+          <div className="space-y-4 mb-6">
+            <SoftCard className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase text-slate-500">Relatório</p>
+                  <h3 className="text-lg font-bold text-slate-900">Configurações gerais</h3>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <SoftButton variant="default" onClick={exportReportAsDoc}>
+                    <FileText size={14} />
+                    Word
+                  </SoftButton>
+                  <SoftButton variant="default" onClick={exportReportAsHTML}>
+                    <Download size={14} />
+                    HTML
+                  </SoftButton>
+                  <SoftButton variant="primary" onClick={printReport}>
+                    <FileText size={14} />
+                    Imprimir
+                  </SoftButton>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
+                {[
+                  { key: "title", label: "Título", placeholder: "RELATÓRIO EPIDEMIOLÓGICO" },
+                  { key: "institution", label: "Instituição", placeholder: "Instituição / Secretaria" },
+                  { key: "sector", label: "Setor", placeholder: "Setor / Coordenação" },
+                  { key: "period", label: "Período", placeholder: "Período: ____/____ a ____/____" },
+                  { key: "author", label: "Responsável", placeholder: "Responsável: _______________________" },
+                  { key: "locationDate", label: "Local e data", placeholder: "Recife, ____ de __________ de 2026" },
+                ].map((field) => (
+                  <div key={field.key}>
+                    <label className="text-xs font-bold text-slate-500 uppercase">{field.label}</label>
+                    <input
+                      className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-300"
+                      value={reportSettings[field.key]}
+                      onChange={(e) =>
+                        setReportSettings((p) => ({ ...p, [field.key]: e.target.value }))
+                      }
+                      placeholder={field.placeholder}
+                    />
+                  </div>
+                ))}
+              </div>
+            </SoftCard>
+
+            <SoftCard className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div>
+                  <p className="text-xs font-bold uppercase text-slate-500">Itens</p>
+                  <h3 className="text-lg font-bold text-slate-900">Tabelas adicionadas</h3>
+                </div>
+                <SoftButton variant="primary" onClick={openAddToReport}>
+                  <Plus size={14} />
+                  Inserir matriz atual
+                </SoftButton>
+              </div>
+
+              {reportItems.length === 0 ? (
+                <div className="text-sm text-slate-400 italic">
+                  Nenhuma tabela adicionada. Use “Inserir matriz atual” para começar.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {reportItems.map((it, idx) => {
+                    const md = computeReportMatrix(it);
+                    return (
+                      <div key={it.id} className="p-4 rounded-2xl border border-slate-200 bg-white">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <p className="font-bold text-slate-900">
+                              {idx + 1}. {it.meta?.title || "Tabela"}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              Linhas: {md.rows.length} • Colunas: {md.cols.length} • Registros: {md.uniqueRecordsVisibleCount}
+                            </p>
+                            {it.meta?.subtitle ? (
+                              <p className="text-xs text-slate-500 mt-1">{it.meta.subtitle}</p>
+                            ) : null}
+                          </div>
+                          <div className="flex gap-2">
+                            <SoftButton variant="default" onClick={() => moveReportItem(it.id, "up")} title="Mover acima">
+                              <ArrowUpAZ size={14} />
+                            </SoftButton>
+                            <SoftButton variant="default" onClick={() => moveReportItem(it.id, "down")} title="Mover abaixo">
+                              <ArrowDownAZ size={14} />
+                            </SoftButton>
+                            <SoftButton variant="default" onClick={() => openEditReportItem(it.id)} title="Editar">
+                              <Edit3 size={14} />
+                            </SoftButton>
+                            <SoftButton variant="danger" onClick={() => deleteReportItem(it.id)} title="Excluir">
+                              <Trash2 size={14} />
+                            </SoftButton>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <SoftButton
+                            variant="default"
+                            onClick={() => refreshReportItemFromSnapshot(it.id)}
+                            title="Atualizar dados mantendo o estado salvo"
+                          >
+                            <RefreshCcw size={14} />
+                            Atualizar dados
+                          </SoftButton>
+                          <SoftButton
+                            variant="default"
+                            onClick={() => refreshReportItemFromCurrentState(it.id)}
+                            title="Atualizar com o estado atual da matriz"
+                          >
+                            <RefreshCcw size={14} />
+                            Atualizar com o estado atual
+                          </SoftButton>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </SoftCard>
+          </div>
+        )}
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white/70">
+        <div className="max-w-[1600px] mx-auto px-4 py-4 text-xs text-slate-500 flex flex-wrap gap-2 items-center">
+          <span>EpidemioAnalytics Pro • {new Date().getFullYear()}</span>
+          <span className="text-slate-300">•</span>
+          <span>Dados locais, processamento no navegador.</span>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+const mountNode = document.getElementById("root");
+if (ReactDOM.createRoot) {
+  const root = ReactDOM.createRoot(mountNode);
+  root.render(<AdvancedEpidemioDashboard />);
+} else {
+  ReactDOM.render(<AdvancedEpidemioDashboard />, mountNode);
+}
+});
+    </script>
+  </body>
+</html>
